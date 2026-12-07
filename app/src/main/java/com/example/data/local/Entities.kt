@@ -7,6 +7,8 @@ import androidx.room.PrimaryKey
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CustomHoliday
+import com.example.domain.model.DailyPrayerTimes
+import com.example.domain.model.PrayerCalculationMethod
 import com.example.domain.model.RecordType
 
 @Entity(
@@ -109,4 +111,64 @@ data class CustomHolidayEntity(
     val title: String
 ) {
     fun toDomain(): CustomHoliday = CustomHoliday(dateKey = dateKey, title = title)
+}
+
+@Entity(tableName = "prayer_times_cache")
+data class PrayerTimesCacheEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "cache_key")
+    val cacheKey: String,
+    @ColumnInfo(name = "date_key")
+    val dateKey: String,
+    @ColumnInfo(name = "city_id")
+    val cityId: String,
+    @ColumnInfo(name = "city_name")
+    val cityName: String,
+    @ColumnInfo(name = "method_name")
+    val methodName: String,
+    @ColumnInfo(name = "fajr_minutes")
+    val fajrMinutes: Int,
+    @ColumnInfo(name = "sunrise_minutes")
+    val sunriseMinutes: Int,
+    @ColumnInfo(name = "dhuhr_minutes")
+    val dhuhrMinutes: Int,
+    @ColumnInfo(name = "sunset_minutes")
+    val sunsetMinutes: Int,
+    @ColumnInfo(name = "maghrib_minutes")
+    val maghribMinutes: Int,
+    @ColumnInfo(name = "updated_at")
+    val updatedAt: Long
+) {
+    fun toDomain(): DailyPrayerTimes = DailyPrayerTimes(
+        dateKey = dateKey,
+        cityId = cityId,
+        cityName = cityName,
+        method = runCatching { PrayerCalculationMethod.valueOf(methodName) }
+            .getOrDefault(PrayerCalculationMethod.TEHRAN),
+        fajrMinutes = fajrMinutes,
+        sunriseMinutes = sunriseMinutes,
+        dhuhrMinutes = dhuhrMinutes,
+        sunsetMinutes = sunsetMinutes,
+        maghribMinutes = maghribMinutes,
+        isFromCache = true
+    )
+
+    companion object {
+        fun buildKey(dateKey: String, cityId: String, method: PrayerCalculationMethod): String =
+            "${dateKey}_${cityId}_${method.name}"
+
+        fun fromDomain(times: DailyPrayerTimes): PrayerTimesCacheEntity = PrayerTimesCacheEntity(
+            cacheKey = buildKey(times.dateKey, times.cityId, times.method),
+            dateKey = times.dateKey,
+            cityId = times.cityId,
+            cityName = times.cityName,
+            methodName = times.method.name,
+            fajrMinutes = times.fajrMinutes,
+            sunriseMinutes = times.sunriseMinutes,
+            dhuhrMinutes = times.dhuhrMinutes,
+            sunsetMinutes = times.sunsetMinutes,
+            maghribMinutes = times.maghribMinutes,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
 }

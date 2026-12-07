@@ -10,9 +10,14 @@ import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.AudioSettings
 import com.example.domain.model.CustomHoliday
+import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.OvertimeRule
+import com.example.domain.model.PrayerSettings
+import com.example.domain.model.ReminderSettings
+import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -44,7 +50,8 @@ data class DashboardUiState(
         records = emptyList()
     ),
     val remainingAnnualLeaveDays: Double = 26.0,
-    val totalRecordCount: Int = 0
+    val totalRecordCount: Int = 0,
+    val todayPrayerTimes: DailyPrayerTimes? = null
 )
 
 data class CalendarUiState(
@@ -93,6 +100,10 @@ class KarbanViewModel(
     val settings: StateFlow<WorkSettings> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), WorkSettings())
 
+    val settingsLoaded: StateFlow<Boolean> = repository.settingsFlow
+        .map { true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val customHolidays: StateFlow<Map<String, CustomHoliday>> = repository.observeCustomHolidays()
         .map { list -> list.associateBy { it.dateKey } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
@@ -100,11 +111,20 @@ class KarbanViewModel(
     private val allRecords = repository.observeAllRecords()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val todayPrayerTimes: StateFlow<DailyPrayerTimes?> = combine(_today, settings) { date, s ->
+        date to s.prayer
+    }.flatMapLatest { (date, prayerSettings) ->
+        flow {
+            emit(repository.getOrCalculatePrayerTimes(date, prayerSettings))
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val dashboardUiState: StateFlow<DashboardUiState> = combine(
         _today,
         settings,
-        allRecords
-    ) { todayDate, currentSettings, records ->
+        allRecords,
+        todayPrayerTimes
+    ) { todayDate, currentSettings, records, prayerTimes ->
         val monthRecords = records.filter {
             it.date.year == todayDate.year && it.date.month == todayDate.month
         }
@@ -116,7 +136,8 @@ class KarbanViewModel(
             settings = currentSettings,
             currentMonthSummary = summary,
             remainingAnnualLeaveDays = remaining,
-            totalRecordCount = records.size
+            totalRecordCount = records.size,
+            todayPrayerTimes = prayerTimes
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardUiState())
 
@@ -197,8 +218,6 @@ class KarbanViewModel(
         _reportYearMonth.value = t.year to t.month
     }
 
-    suspend fun getRecordById(id: Long): AttendanceRecord? = repository.getRecordById(id)
-
     fun saveRecord(record: AttendanceRecord, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             repository.saveRecord(record)
@@ -213,7 +232,7 @@ class KarbanViewModel(
         }
     }
 
-    fun toggleCustomHoliday(date: JalaliDate, title: String = "تعطیل رسمی") {
+    fun toggleCustomHoliday(date: JalaliDate, title: String = "تعطیل ثبت‌شده") {
         viewModelScope.launch {
             val isAlready = customHolidays.value.containsKey(date.key)
             if (isAlready) {
@@ -221,6 +240,44 @@ class KarbanViewModel(
             } else {
                 repository.setCustomHoliday(date.key, title)
             }
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(themeMode = mode) }
+        }
+    }
+
+    fun markIntroSeen() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(hasSeenIntro = true) }
+        }
+    }
+
+    fun toggleAmbientAudio() {
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(audio = it.audio.copy(ambientEnabled = !it.audio.ambientEnabled))
+            }
+        }
+    }
+
+    fun updateAudioSettings(transform: (AudioSettings) -> AudioSettings) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(audio = transform(it.audio)) }
+        }
+    }
+
+    fun updateReminderSettings(transform: (ReminderSettings) -> ReminderSettings) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(reminders = transform(it.reminders)) }
+        }
+    }
+
+    fun updatePrayerSettings(transform: (PrayerSettings) -> PrayerSettings) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(prayer = transform(it.prayer)) }
         }
     }
 

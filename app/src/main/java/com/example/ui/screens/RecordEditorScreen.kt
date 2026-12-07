@@ -137,7 +137,13 @@ fun RecordEditorScreen(
     var showDeparturePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    val isCustomHoliday = customHolidays.containsKey(selectedDate.key)
+    val holidayStatus = remember(selectedDate, customHolidays) {
+        com.example.domain.jalali.IranianHolidaysCatalog.evaluateDay(
+            selectedDate,
+            customHolidays[selectedDate.key]?.title
+        )
+    }
+    val isCustomHoliday = holidayStatus.isHolidayOverall
     val breakMinutes = PersianFormatters.toLatinDigits(breakMinutesText).toIntOrNull() ?: -1
 
     val calc = remember(

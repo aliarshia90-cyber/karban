@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,8 +27,9 @@ import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.HourglassBottom
-import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.Mosque
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,10 +55,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.domain.jalali.IranianHolidaysCatalog
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
-import com.example.domain.model.RecordType
+import com.example.domain.model.PrayerKey
 import com.example.ui.DashboardUiState
 import com.example.ui.components.AttendanceRecordCard
 import com.example.ui.components.ConfirmActionDialog
@@ -68,6 +71,7 @@ import com.example.ui.theme.StatusLeave
 import com.example.ui.theme.StatusOvertime
 import com.example.ui.theme.StatusShortage
 import com.example.ui.theme.StatusWork
+import com.example.ui.theme.Turquoise400
 import com.example.ui.theme.Turquoise500
 import com.example.ui.theme.Turquoise600
 
@@ -80,6 +84,7 @@ fun DashboardScreen(
     onDeleteRecord: (Long) -> Unit,
     onEnableDemoMode: () -> Unit,
     onOpenCalendar: () -> Unit,
+    onOpenPrayerTimes: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var pendingDeleteRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
@@ -98,6 +103,9 @@ fun DashboardScreen(
 
     val summary = uiState.currentMonthSummary
     val monthTitle = "${JalaliDate.MONTH_NAMES[uiState.today.month - 1]} ${PersianFormatters.toPersianDigits(uiState.today.year)}"
+    val todayHolidayInfo = remember(uiState.today) {
+        IranianHolidaysCatalog.evaluateDay(uiState.today, customHolidayTitle = null)
+    }
 
     LazyColumn(
         modifier = modifier
@@ -159,41 +167,53 @@ fun DashboardScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CalendarToday,
-                                    contentDescription = "تاریخ امروز",
-                                    tint = Turquoise500,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "امروز",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.75f)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CalendarToday,
+                                        contentDescription = "تاریخ امروز",
+                                        tint = Turquoise400,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Text(
-                                        text = uiState.today.format(uiState.settings.dateFormat),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
+                                    Column {
+                                        Text(
+                                            text = "امروز",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.75f)
+                                        )
+                                        Text(
+                                            text = uiState.today.format(uiState.settings.dateFormat),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = onOpenCalendar,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                                    modifier = Modifier.testTag("hero_open_calendar_button")
+                                ) {
+                                    Text("تقویم")
                                 }
                             }
-                            TextButton(
-                                onClick = onOpenCalendar,
-                                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
-                                modifier = Modifier.testTag("hero_open_calendar_button")
-                            ) {
-                                Text("تقویم")
+                            if (todayHolidayInfo.occasions.isNotEmpty()) {
+                                Text(
+                                    text = todayHolidayInfo.occasions.joinToString(" • ") { it.title },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Turquoise400
+                                )
                             }
                         }
                     }
@@ -245,6 +265,92 @@ fun DashboardScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Today's Prayer Times Compact Card
+        uiState.todayPrayerTimes?.let { prayer ->
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onOpenPrayerTimes)
+                        .testTag("dashboard_prayer_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Mosque,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "اوقات شرعی امروز — ${prayer.cityName}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "روش: ${prayer.method.titleFa}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "تنظیمات",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            PrayerKey.entries.forEach { key ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = key.titleFa.replace("اذان ", "").replace(" آفتاب", ""),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = PersianFormatters.formatTimeOfDay(prayer.minutesFor(key)),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

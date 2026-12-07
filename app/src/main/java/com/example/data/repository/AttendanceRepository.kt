@@ -3,13 +3,17 @@ package com.example.data.repository
 import com.example.data.local.AttendanceDao
 import com.example.data.local.AttendanceRecordEntity
 import com.example.data.local.CustomHolidayEntity
+import com.example.data.local.PrayerTimesCacheEntity
 import com.example.data.preferences.SettingsRepository
 import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CustomHoliday
+import com.example.domain.model.DailyPrayerTimes
+import com.example.domain.model.PrayerSettings
 import com.example.domain.model.RecordType
 import com.example.domain.model.WorkSettings
+import com.example.domain.prayer.PrayerTimesCalculator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -33,6 +37,24 @@ class AttendanceRepository(
 
     fun observeCustomHolidays(): Flow<List<CustomHoliday>> =
         dao.observeCustomHolidays().map { list -> list.map { it.toDomain() } }
+
+    suspend fun getOrCalculatePrayerTimes(
+        date: JalaliDate,
+        prayerSettings: PrayerSettings
+    ): DailyPrayerTimes {
+        val key = PrayerTimesCacheEntity.buildKey(date.key, prayerSettings.cityId, prayerSettings.method)
+        dao.getCachedPrayerTimes(key)?.let { return it.toDomain() }
+        val calculated = PrayerTimesCalculator.calculateForDate(
+            date = date,
+            cityId = prayerSettings.cityId,
+            cityName = prayerSettings.cityName,
+            latitude = prayerSettings.latitude,
+            longitude = prayerSettings.longitude,
+            method = prayerSettings.method
+        )
+        dao.upsertPrayerTimes(PrayerTimesCacheEntity.fromDomain(calculated))
+        return calculated
+    }
 
     suspend fun getRecordById(id: Long): AttendanceRecord? =
         dao.getRecordById(id)?.toDomain()
@@ -83,7 +105,16 @@ class AttendanceRepository(
             holidays = holidays.map { CustomHolidayEntity(dateKey = it.dateKey, title = it.title) }
         )
         if (settings != null) {
-            settingsRepository.replaceSettings(settings)
+            val current = settingsRepository.getSnapshot()
+            settingsRepository.replaceSettings(
+                settings.copy(
+                    themeMode = current.themeMode,
+                    hasSeenIntro = current.hasSeenIntro,
+                    audio = current.audio,
+                    reminders = current.reminders,
+                    prayer = current.prayer
+                )
+            )
         }
     }
 
@@ -115,7 +146,7 @@ class AttendanceRepository(
 
         for (d in 1..maxDay) {
             val date = JalaliDate(today.year, today.month, d)
-            if (settings.isNonWorkingDay(date, isCustomHoliday = false)) continue
+            if (settings.isNonWorkingDay(date, isOfficialOrCustomHoliday = false)) continue
             workCount++
             when (workCount) {
                 3 -> {

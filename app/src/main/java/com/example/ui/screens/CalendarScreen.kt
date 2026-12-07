@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Celebration
+import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,6 +51,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.domain.jalali.DayHolidayStatus
+import com.example.domain.jalali.IranianHolidaysCatalog
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
@@ -60,8 +65,10 @@ import com.example.ui.theme.StatusAbsence
 import com.example.ui.theme.StatusHoliday
 import com.example.ui.theme.StatusLeave
 import com.example.ui.theme.StatusMission
+import com.example.ui.theme.StatusShortage
 import com.example.ui.theme.StatusWork
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CalendarScreen(
     uiState: CalendarUiState,
@@ -95,11 +102,23 @@ fun CalendarScreen(
     }
     val daysCount = JalaliDate.daysInMonth(uiState.year, uiState.month)
     val firstDayOfWeek = JalaliDate(uiState.year, uiState.month, 1).persianDayOfWeek()
+
+    val monthHolidaysMap = remember(uiState.year, uiState.month, uiState.customHolidays) {
+        (1..daysCount).associate { dayNum ->
+            val d = JalaliDate(uiState.year, uiState.month, dayNum)
+            val customTitle = uiState.customHolidays[d.key]?.title
+            dayNum to IranianHolidaysCatalog.evaluateDay(d, customTitle)
+        }
+    }
+
     val selectedDayRecords = recordsByDate[uiState.selectedDate.key].orEmpty()
-    val selectedHoliday = uiState.customHolidays[uiState.selectedDate.key]
+    val selectedCustomHoliday = uiState.customHolidays[uiState.selectedDate.key]
+    val selectedHolidayStatus = remember(uiState.selectedDate, selectedCustomHoliday) {
+        IranianHolidaysCatalog.evaluateDay(uiState.selectedDate, selectedCustomHoliday?.title)
+    }
     val isSelectedNonWorking = uiState.settings.isNonWorkingDay(
         uiState.selectedDate,
-        isCustomHoliday = selectedHoliday != null
+        isOfficialOrCustomHoliday = selectedHolidayStatus.isHolidayOverall
     )
 
     LazyColumn(
@@ -166,7 +185,7 @@ fun CalendarScreen(
                     // Weekday header
                     Row(modifier = Modifier.fillMaxWidth()) {
                         JalaliDate.WEEKDAY_SHORT_NAMES.forEachIndexed { idx, label ->
-                            val isWeekendHeader = uiState.settings.weekendDays.contains(idx)
+                            val isWeekendHeader = idx == 6 || uiState.settings.weekendDays.contains(idx)
                             Text(
                                 text = label,
                                 modifier = Modifier.weight(1f),
@@ -195,15 +214,20 @@ fun CalendarScreen(
                                 if (dayNum in 1..daysCount) {
                                     val date = JalaliDate(uiState.year, uiState.month, dayNum)
                                     val dayRecords = recordsByDate[date.key].orEmpty()
-                                    val isHoliday = uiState.customHolidays.containsKey(date.key) ||
-                                        uiState.settings.isNonWorkingDay(date, isCustomHoliday = false)
+                                    val holidayStatus = monthHolidaysMap[dayNum]
+                                        ?: IranianHolidaysCatalog.evaluateDay(date, null)
+                                    val isConfiguredNonWorking = uiState.settings.isNonWorkingDay(
+                                        date,
+                                        isOfficialOrCustomHoliday = holidayStatus.isHolidayOverall
+                                    )
                                     val isSelected = date == uiState.selectedDate
                                     val isToday = date == uiState.today
 
                                     CalendarDayCell(
                                         dayNum = dayNum,
                                         dayRecords = dayRecords,
-                                        isHolidayOrWeekend = isHoliday,
+                                        holidayStatus = holidayStatus,
+                                        isConfiguredNonWorking = isConfiguredNonWorking,
                                         isSelected = isSelected,
                                         isToday = isToday,
                                         onClick = { onSelectDate(date) },
@@ -222,21 +246,23 @@ fun CalendarScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     // Legend Row
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         LegendDot("حضور", StatusWork)
                         LegendDot("مرخصی", StatusLeave)
                         LegendDot("غیبت", StatusAbsence)
                         LegendDot("ماموریت", StatusMission)
-                        LegendDot("تعطیل", StatusHoliday)
+                        LegendDot("جمعه / تعطیل رسمی", StatusHoliday)
+                        LegendDot("مناسبت", StatusShortage)
                     }
                 }
             }
         }
 
-        // Selected Date Panel
+        // Selected Date Panel with Holiday/Occasion Details
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -260,17 +286,19 @@ fun CalendarScreen(
                             )
                             val reqMins = uiState.settings.requiredMinutesForDay(
                                 uiState.selectedDate,
-                                isCustomHoliday = selectedHoliday != null
+                                isOfficialOrCustomHoliday = selectedHolidayStatus.isHolidayOverall
                             )
                             val statusText = when {
-                                selectedHoliday != null -> "تعطیل رسمی (${selectedHoliday.title})"
-                                isSelectedNonWorking -> "روز تعطیل / آخر هفته"
-                                else -> "ساعت موظف: ${PersianFormatters.formatDurationWords(reqMins)}"
+                                selectedHolidayStatus.isOfficialHoliday -> "تعطیل رسمی تقویم ایران"
+                                selectedCustomHoliday != null -> "تعطیل ثبت‌شده (${selectedCustomHoliday.title})"
+                                selectedHolidayStatus.isFriday -> "جمعه (تعطیل پایان هفته)"
+                                isSelectedNonWorking -> "روز تعطیل پایان هفته"
+                                else -> "روز کاری عادی • ساعت موظف: ${PersianFormatters.formatDurationWords(reqMins)}"
                             }
                             Text(
                                 text = statusText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isSelectedNonWorking) StatusHoliday
+                                color = if (isSelectedNonWorking || selectedHolidayStatus.isFriday) StatusHoliday
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -287,9 +315,67 @@ fun CalendarScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (selectedHoliday != null) "لغو تعطیلی" else "ثبت تعطیلی",
+                                text = if (selectedCustomHoliday != null) "لغو تعطیلی" else "ثبت تعطیلی",
                                 style = MaterialTheme.typography.labelSmall
                             )
+                        }
+                    }
+
+                    // Show all official/national/religious occasions for the selected date
+                    if (selectedHolidayStatus.occasions.isNotEmpty()) {
+                        Surface(
+                            color = if (selectedHolidayStatus.isOfficialHoliday) {
+                                StatusHoliday.copy(alpha = 0.09f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("selected_date_occasions")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.EventNote,
+                                        contentDescription = null,
+                                        tint = if (selectedHolidayStatus.isOfficialHoliday) StatusHoliday else StatusShortage,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "مناسبت‌های این روز",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                selectedHolidayStatus.occasions.forEach { occ ->
+                                    Column {
+                                        Text(
+                                            text = "• ${occ.title}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (occ.isPublicHoliday) StatusHoliday else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        val note = buildString {
+                                            append(occ.category.labelFa)
+                                            if (occ.isLunarCalendarDerived) {
+                                                append(" — تطبیق تقویم قمری")
+                                            }
+                                        }
+                                        Text(
+                                            text = note,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -363,32 +449,46 @@ fun CalendarScreen(
 private fun CalendarDayCell(
     dayNum: Int,
     dayRecords: List<AttendanceRecord>,
-    isHolidayOrWeekend: Boolean,
+    holidayStatus: DayHolidayStatus,
+    isConfiguredNonWorking: Boolean,
     isSelected: Boolean,
     isToday: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isHolidayVisual = holidayStatus.isFriday || holidayStatus.isHolidayOverall || isConfiguredNonWorking
+    val hasOccasionOnly = !isHolidayVisual && holidayStatus.occasions.isNotEmpty()
+
     val bgColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
-        dayRecords.any { it.recordType == RecordType.WORK } -> StatusWork.copy(alpha = 0.12f)
-        dayRecords.any { it.recordType.countsAsAbsenceDay } -> StatusAbsence.copy(alpha = 0.12f)
-        dayRecords.any { it.recordType.isLeaveType } -> StatusLeave.copy(alpha = 0.12f)
-        dayRecords.any { it.recordType == RecordType.BUSINESS_TRIP } -> StatusMission.copy(alpha = 0.12f)
-        isHolidayOrWeekend -> StatusHoliday.copy(alpha = 0.08f)
+        dayRecords.any { it.recordType == RecordType.WORK } -> StatusWork.copy(alpha = 0.14f)
+        dayRecords.any { it.recordType.countsAsAbsenceDay } -> StatusAbsence.copy(alpha = 0.14f)
+        dayRecords.any { it.recordType.isLeaveType } -> StatusLeave.copy(alpha = 0.14f)
+        dayRecords.any { it.recordType == RecordType.BUSINESS_TRIP } -> StatusMission.copy(alpha = 0.14f)
+        holidayStatus.isOfficialHoliday || holidayStatus.isCustomHoliday -> StatusHoliday.copy(alpha = 0.15f)
+        holidayStatus.isFriday || isConfiguredNonWorking -> StatusHoliday.copy(alpha = 0.08f)
+        hasOccasionOnly -> StatusShortage.copy(alpha = 0.09f)
         else -> Color.Transparent
     }
 
     val textColor = when {
         isSelected -> MaterialTheme.colorScheme.onPrimary
-        isHolidayOrWeekend -> StatusHoliday
+        isHolidayVisual -> StatusHoliday
         else -> MaterialTheme.colorScheme.onSurface
     }
 
-    val borderModifier = if (isToday && !isSelected) {
-        Modifier.border(1.5.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(12.dp))
-    } else {
-        Modifier
+    val borderModifier = when {
+        isToday && !isSelected -> Modifier.border(
+            1.6.dp,
+            MaterialTheme.colorScheme.secondary,
+            RoundedCornerShape(12.dp)
+        )
+        (holidayStatus.isOfficialHoliday || holidayStatus.isCustomHoliday) && !isSelected -> Modifier.border(
+            1.dp,
+            StatusHoliday.copy(alpha = 0.4f),
+            RoundedCornerShape(12.dp)
+        )
+        else -> Modifier
     }
 
     Box(
@@ -408,7 +508,7 @@ private fun CalendarDayCell(
             Text(
                 text = PersianFormatters.toPersianDigits(dayNum),
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (isSelected || isToday || holidayStatus.isOfficialHoliday) FontWeight.Bold else FontWeight.Medium,
                 color = textColor
             )
             Spacer(modifier = Modifier.height(3.dp))
@@ -416,12 +516,24 @@ private fun CalendarDayCell(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                dayRecords.distinctBy { it.recordType }.take(3).forEach { rec ->
+                dayRecords.distinctBy { it.recordType }.take(2).forEach { rec ->
                     Box(
                         modifier = Modifier
                             .size(5.dp)
                             .clip(CircleShape)
                             .background(if (isSelected) Color.White else rec.recordType.accentColor())
+                    )
+                }
+                if (holidayStatus.occasions.isNotEmpty() && dayRecords.size < 3) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) Color.White
+                                else if (holidayStatus.isOfficialHoliday) StatusHoliday
+                                else StatusShortage
+                            )
                     )
                 }
             }

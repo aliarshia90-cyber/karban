@@ -3,6 +3,91 @@ package com.example.domain.model
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
 
+enum class ThemeMode(val titleFa: String) {
+    SYSTEM("خودکار سیستم"),
+    LIGHT("روشن"),
+    DARK("تیره")
+}
+
+enum class AlertSoundOption(val titleFa: String) {
+    SOFT_CHIME("آوای ملایم"),
+    ADHAN_CHIME("ندای آرام معنوی"),
+    SYSTEM_DEFAULT("صدای اعلان سیستم"),
+    SILENT("بی‌صدا")
+}
+
+enum class PrayerCalculationMethod(
+    val titleFa: String,
+    val descriptionFa: String,
+    val fajrAngle: Double,
+    val maghribAngle: Double? // null means sunset (0.833 deg)
+) {
+    TEHRAN(
+        titleFa = "مؤسسه ژئوفیزیک دانشگاه تهران",
+        descriptionFa = "روش رسمی رایج در ایران (زاویه فجر ۱۷٫۷° و مغرب ۴٫۵°)",
+        fajrAngle = 17.7,
+        maghribAngle = 4.5
+    ),
+    QOM_JAFARI(
+        titleFa = "مرکز تحقیقات لوا (قم)",
+        descriptionFa = "روش فقه جعفری (زاویه فجر ۱۶° و مغرب ۴°)",
+        fajrAngle = 16.0,
+        maghribAngle = 4.0
+    ),
+    MWL(
+        titleFa = "اتحادیه جهانی اسلام (MWL)",
+        descriptionFa = "زاویه فجر ۱۸° و مغرب هم‌زمان با غروب آفتاب",
+        fajrAngle = 18.0,
+        maghribAngle = null
+    ),
+    ISNA(
+        titleFa = "انجمن اسلامی آمریکای شمالی (ISNA)",
+        descriptionFa = "زاویه فجر ۱۵° و مغرب هم‌زمان با غروب آفتاب",
+        fajrAngle = 15.0,
+        maghribAngle = null
+    )
+}
+
+enum class PrayerKey(val titleFa: String, val notificationId: Int, val requestCode: Int) {
+    FAJR("اذان صبح", 2001, 2001),
+    SUNRISE("طلوع آفتاب", 2002, 2002),
+    DHUHR("اذان ظهر", 2003, 2003),
+    SUNSET("غروب آفتاب", 2004, 2004),
+    MAGHRIB("اذان مغرب", 2005, 2005)
+}
+
+data class PrayerCity(
+    val id: String,
+    val nameFa: String,
+    val provinceFa: String,
+    val latitude: Double,
+    val longitude: Double
+) {
+    val fullNameFa: String
+        get() = if (provinceFa.isBlank()) nameFa else "$nameFa، $provinceFa"
+}
+
+data class DailyPrayerTimes(
+    val dateKey: String,
+    val cityId: String,
+    val cityName: String,
+    val method: PrayerCalculationMethod,
+    val fajrMinutes: Int,
+    val sunriseMinutes: Int,
+    val dhuhrMinutes: Int,
+    val sunsetMinutes: Int,
+    val maghribMinutes: Int,
+    val isFromCache: Boolean = false
+) {
+    fun minutesFor(key: PrayerKey): Int = when (key) {
+        PrayerKey.FAJR -> fajrMinutes
+        PrayerKey.SUNRISE -> sunriseMinutes
+        PrayerKey.DHUHR -> dhuhrMinutes
+        PrayerKey.SUNSET -> sunsetMinutes
+        PrayerKey.MAGHRIB -> maghribMinutes
+    }
+}
+
 enum class RecordType(
     val titleFa: String,
     val shortLabelFa: String,
@@ -76,6 +161,51 @@ enum class OvertimeRule(val titleFa: String, val descriptionFa: String) {
     )
 }
 
+data class AudioSettings(
+    val ambientEnabled: Boolean = false,
+    val ambientVolume: Float = 0.35f,
+    val sfxEnabled: Boolean = true,
+    val clickSfxEnabled: Boolean = true,
+    val successSfxEnabled: Boolean = true,
+    val warningSfxEnabled: Boolean = true,
+    val sfxVolume: Float = 0.7f
+)
+
+data class ReminderSettings(
+    val masterEnabled: Boolean = false,
+    val arrivalEnabled: Boolean = false,
+    val arrivalMinutes: Int = 8 * 60,
+    val departureEnabled: Boolean = false,
+    val departureMinutes: Int = 17 * 60,
+    val activeWeekdays: Set<Int> = setOf(0, 1, 2, 3, 4),
+    val sound: AlertSoundOption = AlertSoundOption.SOFT_CHIME,
+    val volume: Float = 0.8f
+)
+
+data class PrayerSettings(
+    val cityId: String = "amol",
+    val cityName: String = "آمل، مازندران",
+    val latitude: Double = 36.4696,
+    val longitude: Double = 52.3507,
+    val method: PrayerCalculationMethod = PrayerCalculationMethod.TEHRAN,
+    val adhanMasterEnabled: Boolean = false,
+    val fajrEnabled: Boolean = true,
+    val sunriseEnabled: Boolean = false,
+    val dhuhrEnabled: Boolean = true,
+    val sunsetEnabled: Boolean = false,
+    val maghribEnabled: Boolean = true,
+    val sound: AlertSoundOption = AlertSoundOption.ADHAN_CHIME,
+    val volume: Float = 0.85f
+) {
+    fun isPrayerEnabled(key: PrayerKey): Boolean = when (key) {
+        PrayerKey.FAJR -> fajrEnabled
+        PrayerKey.SUNRISE -> sunriseEnabled
+        PrayerKey.DHUHR -> dhuhrEnabled
+        PrayerKey.SUNSET -> sunsetEnabled
+        PrayerKey.MAGHRIB -> maghribEnabled
+    }
+}
+
 data class WorkSettings(
     val dailyRequiredMinutes: Int = 480,
     val workingDays: Set<Int> = setOf(0, 1, 2, 3, 4), // شنبه تا چهارشنبه
@@ -95,10 +225,15 @@ data class WorkSettings(
     val countHolidayWorkAsOvertime: Boolean = true,
     val annualLeaveQuotaDays: Int = 26,
     val dateFormat: JalaliDateFormat = JalaliDateFormat.WEEKDAY_FULL,
-    val isDemoModeEnabled: Boolean = false
+    val isDemoModeEnabled: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val hasSeenIntro: Boolean = false,
+    val audio: AudioSettings = AudioSettings(),
+    val reminders: ReminderSettings = ReminderSettings(),
+    val prayer: PrayerSettings = PrayerSettings()
 ) {
-    fun requiredMinutesForDay(date: JalaliDate, isCustomHoliday: Boolean): Int {
-        if (isCustomHoliday) return 0
+    fun requiredMinutesForDay(date: JalaliDate, isOfficialOrCustomHoliday: Boolean): Int {
+        if (isOfficialOrCustomHoliday) return 0
         val dow = date.persianDayOfWeek()
         if (weekendDays.contains(dow) || !workingDays.contains(dow)) return 0
         return if (useCustomSchedule) {
@@ -108,9 +243,9 @@ data class WorkSettings(
         }
     }
 
-    fun isNonWorkingDay(date: JalaliDate, isCustomHoliday: Boolean): Boolean {
+    fun isNonWorkingDay(date: JalaliDate, isOfficialOrCustomHoliday: Boolean): Boolean {
         val dow = date.persianDayOfWeek()
-        return isCustomHoliday || weekendDays.contains(dow) || !workingDays.contains(dow)
+        return isOfficialOrCustomHoliday || weekendDays.contains(dow) || !workingDays.contains(dow)
     }
 }
 

@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,10 +46,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
+import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.AudioSettings
 import com.example.domain.model.OvertimeRule
+import com.example.domain.model.ReminderSettings
+import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
 import com.example.ui.components.ConfirmActionDialog
 
@@ -57,6 +63,17 @@ import com.example.ui.components.ConfirmActionDialog
 fun SettingsScreen(
     settings: WorkSettings,
     today: JalaliDate,
+    hasNotificationPermission: Boolean,
+    canScheduleExactAlarms: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenExactAlarmSettings: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
+    onUpdateAudio: ((AudioSettings) -> AudioSettings) -> Unit,
+    onUpdateReminders: ((ReminderSettings) -> ReminderSettings) -> Unit,
+    onPreviewSound: (AlertSoundOption, Float) -> Unit,
+    onOpenPrayerTimes: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onReplayIntro: () -> Unit,
     onUpdateDailyRequiredMinutes: (Int) -> Unit,
     onToggleWorkingDay: (Int) -> Unit,
     onToggleWeekendDay: (Int) -> Unit,
@@ -110,10 +127,68 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(
-                text = "تنظیمات کاربان",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "تنظیمات کاربان",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("settings_version_badge")
+                ) {
+                    Text(
+                        text = "نسخه ${PersianFormatters.toPersianDigits(BuildConfig.VERSION_NAME)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        // Theme Mode Selection
+        item {
+            ThemeSettingsSection(
+                themeMode = settings.themeMode,
+                onSelectTheme = onSelectTheme
+            )
+        }
+
+        // Audio & Sound Effects
+        item {
+            AudioSettingsSection(
+                audio = settings.audio,
+                onUpdateAudio = onUpdateAudio
+            )
+        }
+
+        // Reminders and Notifications
+        item {
+            RemindersSettingsSection(
+                reminders = settings.reminders,
+                hasNotificationPermission = hasNotificationPermission,
+                canScheduleExactAlarms = canScheduleExactAlarms,
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onOpenExactAlarmSettings = onOpenExactAlarmSettings,
+                onUpdateReminders = onUpdateReminders,
+                onPreviewSound = onPreviewSound
+            )
+        }
+
+        // Prayer Times & About Us links
+        item {
+            PrayerAndAboutLinksSection(
+                prayerSettings = settings.prayer,
+                onOpenPrayerTimes = onOpenPrayerTimes,
+                onOpenAbout = onOpenAbout,
+                onReplayIntro = onReplayIntro
             )
         }
 
@@ -418,6 +493,39 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("پاکسازی کامل تمام اطلاعات")
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_developer_footer")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "کاربان • نسخه ${PersianFormatters.toPersianDigits(BuildConfig.VERSION_NAME)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "سازنده: جابر وجدانی",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("settings_developer_credit")
+                    )
                 }
             }
         }

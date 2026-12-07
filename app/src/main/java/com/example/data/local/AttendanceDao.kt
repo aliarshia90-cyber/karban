@@ -66,6 +66,12 @@ interface AttendanceDao {
     @Query("DELETE FROM custom_holidays")
     suspend fun deleteAllHolidays()
 
+    @Query("SELECT * FROM prayer_times_cache WHERE cache_key = :cacheKey LIMIT 1")
+    suspend fun getCachedPrayerTimes(cacheKey: String): PrayerTimesCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPrayerTimes(entity: PrayerTimesCacheEntity)
+
     @Transaction
     suspend fun replaceAllData(
         records: List<AttendanceRecordEntity>,
