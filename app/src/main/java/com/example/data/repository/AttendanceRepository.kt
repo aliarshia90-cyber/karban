@@ -2,15 +2,18 @@ package com.example.data.repository
 
 import com.example.data.local.AttendanceDao
 import com.example.data.local.AttendanceRecordEntity
+import com.example.data.local.CustomAlarmEntity
 import com.example.data.local.CustomHolidayEntity
 import com.example.data.local.PrayerTimesCacheEntity
 import com.example.data.preferences.SettingsRepository
 import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.PrayerSettings
+import com.example.domain.model.ProEntitlement
 import com.example.domain.model.RecordType
 import com.example.domain.model.WorkSettings
 import com.example.domain.prayer.PrayerTimesCalculator
@@ -22,9 +25,34 @@ class AttendanceRepository(
     private val settingsRepository: SettingsRepository
 ) {
     val settingsFlow: Flow<WorkSettings> = settingsRepository.settingsFlow
+    val proEntitlementFlow: Flow<ProEntitlement> = settingsRepository.proEntitlementFlow
 
     fun observeAllRecords(): Flow<List<AttendanceRecord>> =
         dao.observeAllRecords().map { list -> list.map { it.toDomain() } }
+
+    fun observeCustomAlarms(): Flow<List<CustomAlarm>> =
+        dao.observeCustomAlarms().map { list -> list.map { it.toDomain() } }
+
+    suspend fun getEnabledCustomAlarmsSnapshot(): List<CustomAlarm> =
+        dao.getEnabledCustomAlarmsSnapshot().map { it.toDomain() }
+
+    suspend fun saveCustomAlarm(alarm: CustomAlarm): Long =
+        dao.upsertCustomAlarm(CustomAlarmEntity.fromDomain(alarm))
+
+    suspend fun deleteCustomAlarm(id: Long) {
+        dao.deleteCustomAlarmById(id)
+    }
+
+    suspend fun getProEntitlementSnapshot(): ProEntitlement =
+        settingsRepository.getEntitlementSnapshot()
+
+    suspend fun saveProEntitlement(entitlement: ProEntitlement) {
+        settingsRepository.saveProEntitlement(entitlement)
+    }
+
+    suspend fun clearProEntitlement() {
+        settingsRepository.clearProEntitlement()
+    }
 
     fun observeMonthRecords(year: Int, month: Int): Flow<List<AttendanceRecord>> =
         dao.observeMonthRecords(year, month).map { list -> list.map { it.toDomain() } }
@@ -98,24 +126,53 @@ class AttendanceRepository(
     suspend fun restoreBackup(
         records: List<AttendanceRecord>,
         holidays: List<CustomHoliday>,
-        settings: WorkSettings?
+        settings: WorkSettings?,
+        customAlarms: List<CustomAlarm> = emptyList()
     ) {
         dao.replaceAllData(
             records = records.map { AttendanceRecordEntity.fromDomain(it.copy(id = 0L)) },
             holidays = holidays.map { CustomHolidayEntity(dateKey = it.dateKey, title = it.title) }
         )
+        if (customAlarms.isNotEmpty()) {
+            val existing = dao.getAllCustomAlarmsSnapshot()
+            existing.forEach { dao.deleteCustomAlarmById(it.id) }
+            customAlarms.forEach { alarm ->
+                dao.upsertCustomAlarm(CustomAlarmEntity.fromDomain(alarm.copy(id = 0L)))
+            }
+        }
         if (settings != null) {
             val current = settingsRepository.getSnapshot()
             settingsRepository.replaceSettings(
                 settings.copy(
                     themeMode = current.themeMode,
+                    appThemeOption = current.appThemeOption,
+                    cornerStyle = current.cornerStyle,
+                    compactCards = current.compactCards,
                     hasSeenIntro = current.hasSeenIntro,
                     audio = current.audio,
                     reminders = current.reminders,
-                    prayer = current.prayer
+                    prayer = current.prayer,
+                    appLock = current.appLock,
+                    updateState = current.updateState
                 )
             )
         }
+    }
+
+    suspend fun importReportRecords(records: List<AttendanceRecord>) {
+        if (records.isEmpty()) return
+        val now = System.currentTimeMillis()
+        dao.insertAllRecords(
+            records.map {
+                AttendanceRecordEntity.fromDomain(
+                    it.copy(
+                        id = 0L,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            }
+        )
     }
 
     suspend fun deleteAllUserData() {

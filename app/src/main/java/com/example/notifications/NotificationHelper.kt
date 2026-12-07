@@ -22,6 +22,7 @@ object NotificationHelper {
 
     const val CHANNEL_REMINDERS = "karban_attendance_reminders"
     const val CHANNEL_PRAYERS = "karban_prayer_adhan"
+    const val CHANNEL_CUSTOM_ALARMS = "karban_custom_alarms"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -47,8 +48,19 @@ object NotificationHelper {
                 enableVibration(true)
             }
 
+            val customAlarmsChannel = NotificationChannel(
+                CHANNEL_CUSTOM_ALARMS,
+                "زنگ‌ها و یادآورهای اختصاصی",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "زنگ‌های متعدد و زمان‌بندی‌های سفارشی کاربر"
+                setSound(null, null)
+                enableVibration(true)
+            }
+
             nm.createNotificationChannel(reminderChannel)
             nm.createNotificationChannel(prayerChannel)
+            nm.createNotificationChannel(customAlarmsChannel)
         }
     }
 

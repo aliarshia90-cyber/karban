@@ -5,20 +5,27 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.export.BackupAndExportManager
 import com.example.data.export.KarbanBackupPayload
+import com.example.data.export.KarbanImportPreview
 import com.example.data.repository.AttendanceRepository
 import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
+import com.example.domain.model.AppThemeOption
+import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.AudioSettings
+import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.OvertimeRule
 import com.example.domain.model.PrayerSettings
+import com.example.domain.model.ProEntitlement
 import com.example.domain.model.ReminderSettings
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
+import com.example.domain.pro.ProEntitlementVerifier
+import com.example.security.GeneratedPinCredentials
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,7 +54,8 @@ data class DashboardUiState(
         medicalLeaveDays = 0,
         hourlyLeaveMinutes = 0,
         businessTripDays = 0,
-        records = emptyList()
+        records = emptyList(),
+        totalLatenessMinutes = 0
     ),
     val remainingAnnualLeaveDays: Double = 26.0,
     val totalRecordCount: Int = 0,
@@ -80,7 +88,8 @@ data class ReportsUiState(
         medicalLeaveDays = 0,
         hourlyLeaveMinutes = 0,
         businessTripDays = 0,
-        records = emptyList()
+        records = emptyList(),
+        totalLatenessMinutes = 0
     ),
     val settings: WorkSettings = WorkSettings()
 )
@@ -103,6 +112,16 @@ class KarbanViewModel(
     val settingsLoaded: StateFlow<Boolean> = repository.settingsFlow
         .map { true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val proEntitlement: StateFlow<ProEntitlement> = repository.proEntitlementFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ProEntitlement())
+
+    val isProUnlocked: StateFlow<Boolean> = proEntitlement
+        .map { ProEntitlementVerifier.isEntitlementValid(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val customAlarms: StateFlow<List<CustomAlarm>> = repository.observeCustomAlarms()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val customHolidays: StateFlow<Map<String, CustomHoliday>> = repository.observeCustomHolidays()
         .map { list -> list.associateBy { it.dateKey } }
@@ -129,7 +148,12 @@ class KarbanViewModel(
             it.date.year == todayDate.year && it.date.month == todayDate.month
         }
         val yearRecords = records.filter { it.date.year == todayDate.year }
-        val summary = WorkCalculator.summarizeMonth(todayDate.year, todayDate.month, monthRecords)
+        val summary = WorkCalculator.summarizeMonth(
+            year = todayDate.year,
+            month = todayDate.month,
+            records = monthRecords,
+            settings = currentSettings
+        )
         val remaining = WorkCalculator.remainingAnnualLeaveDays(yearRecords, currentSettings)
         DashboardUiState(
             today = todayDate,
@@ -178,7 +202,12 @@ class KarbanViewModel(
         ReportsUiState(
             year = ym.first,
             month = ym.second,
-            summary = WorkCalculator.summarizeMonth(ym.first, ym.second, records),
+            summary = WorkCalculator.summarizeMonth(
+                year = ym.first,
+                month = ym.second,
+                records = records,
+                settings = currentSettings
+            ),
             settings = currentSettings
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReportsUiState())
@@ -249,6 +278,24 @@ class KarbanViewModel(
         }
     }
 
+    fun setAppThemeOption(option: AppThemeOption) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(appThemeOption = option) }
+        }
+    }
+
+    fun setCornerStyle(style: AppearanceCornerStyle) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(cornerStyle = style) }
+        }
+    }
+
+    fun setCompactCards(compact: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(compactCards = compact) }
+        }
+    }
+
     fun markIntroSeen() {
         viewModelScope.launch {
             repository.updateSettings { it.copy(hasSeenIntro = true) }
@@ -269,9 +316,37 @@ class KarbanViewModel(
         }
     }
 
+    fun setCustomAudio(uri: String?, displayName: String?) {
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(
+                    audio = it.audio.copy(
+                        customAudioUri = uri,
+                        customAudioName = displayName,
+                        ambientEnabled = if (uri != null) true else it.audio.ambientEnabled
+                    )
+                )
+            }
+        }
+    }
+
     fun updateReminderSettings(transform: (ReminderSettings) -> ReminderSettings) {
         viewModelScope.launch {
             repository.updateSettings { it.copy(reminders = transform(it.reminders)) }
+        }
+    }
+
+    fun saveCustomAlarm(alarm: CustomAlarm, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val savedId = repository.saveCustomAlarm(alarm)
+            onSaved(savedId)
+        }
+    }
+
+    fun deleteCustomAlarm(id: Long, onDeleted: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteCustomAlarm(id)
+            onDeleted(id)
         }
     }
 
@@ -285,6 +360,14 @@ class KarbanViewModel(
         viewModelScope.launch {
             repository.updateSettings {
                 it.copy(dailyRequiredMinutes = minutes.coerceIn(60, 960))
+            }
+        }
+    }
+
+    fun updateExpectedStartMinutes(minutes: Int) {
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(expectedStartMinutes = minutes.coerceIn(0, 1439))
             }
         }
     }
@@ -373,6 +456,73 @@ class KarbanViewModel(
         }
     }
 
+    fun saveProEntitlement(entitlement: ProEntitlement) {
+        viewModelScope.launch {
+            repository.saveProEntitlement(entitlement)
+        }
+    }
+
+    fun setNewAppLockPin(creds: GeneratedPinCredentials) {
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                current.copy(
+                    appLock = current.appLock.copy(
+                        isEnabled = true,
+                        pinHash = creds.pinHash,
+                        pinSalt = creds.pinSalt,
+                        recoveryHash = creds.recoveryHash,
+                        recoverySalt = creds.recoverySalt
+                    )
+                )
+            }
+        }
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                current.copy(appLock = current.appLock.copy(isEnabled = enabled))
+            }
+        }
+    }
+
+    fun setAppLockBiometric(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                current.copy(appLock = current.appLock.copy(biometricEnabled = enabled))
+            }
+        }
+    }
+
+    fun setAppLockTimeout(seconds: Int) {
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                current.copy(appLock = current.appLock.copy(lockTimeoutSeconds = seconds.coerceAtLeast(0)))
+            }
+        }
+    }
+
+    fun recordUpdateCheckTimestamp() {
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                current.copy(updateState = current.updateState.copy(lastCheckMillis = System.currentTimeMillis()))
+            }
+        }
+    }
+
+    fun dismissUpdateVersion(versionCode: Int) {
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                current.copy(
+                    updateState = current.updateState.copy(
+                        dismissedVersionCode = versionCode,
+                        lastCheckMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+
     fun setDemoMode(enabled: Boolean, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             repository.setDemoMode(enabled, _today.value)
@@ -384,21 +534,60 @@ class KarbanViewModel(
         val records = repository.getAllRecordsSnapshot()
         val holidays = repository.getAllHolidaysSnapshot()
         val currentSettings = repository.getSettingsSnapshot()
-        return BackupAndExportManager.exportToJson(records, holidays, currentSettings)
+        return BackupAndExportManager.exportToJson(
+            records = records,
+            holidays = holidays,
+            settings = currentSettings,
+            customAlarms = customAlarms.value
+        )
     }
 
     fun parseBackupJson(json: String): Result<KarbanBackupPayload> =
         BackupAndExportManager.parseFromJson(json)
 
+    fun parseImportedFile(content: String): Result<KarbanImportPreview> =
+        BackupAndExportManager.parseImportedFile(content)
+
     fun applyBackup(payload: KarbanBackupPayload, onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.restoreBackup(payload.records, payload.holidays, payload.settings)
+            repository.restoreBackup(
+                records = payload.records,
+                holidays = payload.holidays,
+                settings = payload.settings,
+                customAlarms = payload.customAlarms
+            )
             onDone()
         }
     }
 
-    fun buildMonthlyCsv(summary: MonthlyReportSummary, dateFormat: JalaliDateFormat): String =
-        BackupAndExportManager.exportMonthlyReportCsv(summary, dateFormat)
+    fun applyImportPreview(preview: KarbanImportPreview, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            if (preview.replacesAllExistingData) {
+                repository.restoreBackup(
+                    records = preview.records,
+                    holidays = preview.holidays,
+                    settings = preview.settings,
+                    customAlarms = preview.customAlarms
+                )
+            } else {
+                repository.importReportRecords(preview.records)
+            }
+            onDone()
+        }
+    }
+
+    fun buildMonthlyCsv(
+        summary: MonthlyReportSummary,
+        dateFormat: JalaliDateFormat,
+        workSettings: WorkSettings
+    ): String = BackupAndExportManager.exportMonthlyReportCsv(summary, dateFormat, workSettings)
+
+    fun buildMonthlyExcelXml(
+        summary: MonthlyReportSummary,
+        periodTitle: String,
+        dateFormat: JalaliDateFormat,
+        workSettings: WorkSettings
+    ): String = BackupAndExportManager.exportExcelXml(summary, periodTitle, dateFormat, workSettings)
 
     fun deleteAllData(onDone: () -> Unit = {}) {
         viewModelScope.launch {

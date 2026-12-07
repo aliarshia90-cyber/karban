@@ -9,6 +9,94 @@ enum class ThemeMode(val titleFa: String) {
     DARK("تیره")
 }
 
+enum class AppThemeOption(
+    val titleFa: String,
+    val descriptionFa: String,
+    val requiresPro: Boolean
+) {
+    CLASSIC_NAVY_TURQUOISE(
+        titleFa = "کاربان کلاسیک (سرمه‌ای و فیروزه‌ای)",
+        descriptionFa = "پوسته پیش‌فرض نسخه رایگان با پشتیبانی از حالت روشن، تیره و سیستم",
+        requiresPro = false
+    ),
+    PRO_BLUE(
+        titleFa = "آبی حرفه‌ای",
+        descriptionFa = "طراحی روشن، شفاف و اداری با طیف آبی مدرن و کنتراست بالا",
+        requiresPro = true
+    ),
+    PRO_MODERN_DARK(
+        titleFa = "تیره مدرن",
+        descriptionFa = "پس‌زمینه تیره چشم‌نواز با کارت‌های برجسته و نمودارهای درخشان",
+        requiresPro = true
+    ),
+    PRO_ELEGANT_PURPLE(
+        titleFa = "بنفش شیک",
+        descriptionFa = "پالت بنفش و یاسی مدرن با هماهنگی کامل کارت‌ها، دکمه‌ها و نمودارها",
+        requiresPro = true
+    )
+}
+
+enum class AppearanceCornerStyle(val titleFa: String, val cardCornerDp: Int, val buttonCornerDp: Int) {
+    ROUNDED("گرد استاندارد", 20, 14),
+    SOFT_PILL("نرم و کپسولی", 26, 20),
+    SHARP("زاویه‌دار اداری", 10, 8)
+}
+
+enum class ProFeature(val titleFa: String, val descriptionFa: String) {
+    THREE_PRO_THEMES("سه پوسته کامل حرفه‌ای", "پوسته‌های آبی حرفه‌ای، تیره مدرن و بنفش شیک"),
+    APPEARANCE_CUSTOMIZATION("شخصی‌سازی پیشرفته ظاهر", "تغییر انحنای کارت‌ها و فشردگی نمایش عناصر"),
+    CUSTOM_STORAGE_MUSIC("انتخاب موسیقی از حافظه گوشی", "انتخاب فایل صوتی دلخواه با پخش، توقف و شروع خودکار"),
+    ADVANCED_MULTI_ALARMS("زنگ‌ها و هشدارهای متعدد پیشرفته", "ایجاد چندین یادآور با نام، روزها و صدای اختصاصی"),
+    PRO_DASHBOARD("داشبورد حرفه‌ای", "نمای تحلیلی جامع همراه با شاخص‌های عملکرد"),
+    DAILY_WEEKLY_MONTHLY_STATS("آمار روزانه، هفتگی و ماهانه", "نمودارها و تحلیل روند کارکرد، اضافه‌کاری و تاخیر"),
+    ADVANCED_REPORTS("گزارش‌های پیشرفته حضور و غیاب", "تحلیل تاخیر ورود، کسری کار و سوابق کامل"),
+    PDF_EXPORT("خروجی PDF فارسی", "ساخت فایل PDF رسمی و آماده چاپ از گزارش‌ها"),
+    EXCEL_EXPORT("خروجی سازگار با اکسل", "ساخت فایل جدولی سازگار با Microsoft Excel"),
+    IMPORT_REPORTS_AND_BACKUPS("وارد کردن گزارش‌ها و پشتیبان‌ها", "خواندن فایل‌های پشتیبان و گزارش از حافظه گوشی"),
+    FULL_BACKUP_RESTORE("پشتیبان‌گیری و بازیابی کامل", "انتقال امن تمام رکوردها، تعطیلات و تنظیمات"),
+    APP_LOCK_PIN("قفل برنامه با پین اختصاصی", "محافظت از اطلاعات شخصی با کد پین و قفل خودکار"),
+    APP_LOCK_BIOMETRIC("ورود با اثر انگشت / بیومتریک", "بازگشایی سریع و امن در دستگاه‌های پشتیبانی‌شده")
+}
+
+data class ProEntitlement(
+    val isProUnlocked: Boolean = false,
+    val productId: String = "",
+    val orderId: String = "",
+    val purchaseToken: String = "",
+    val purchasedAtMillis: Long = 0L,
+    val source: String = "",
+    val verificationDigest: String = ""
+)
+
+data class CustomAlarm(
+    val id: Long = 0L,
+    val label: String,
+    val minutesOfDay: Int,
+    val activeWeekdays: Set<Int> = setOf(0, 1, 2, 3, 4),
+    val isEnabled: Boolean = true,
+    val sound: AlertSoundOption = AlertSoundOption.SOFT_CHIME,
+    val volume: Float = 0.85f,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class AppLockSettings(
+    val isEnabled: Boolean = false,
+    val pinHash: String = "",
+    val pinSalt: String = "",
+    val recoveryHash: String = "",
+    val recoverySalt: String = "",
+    val biometricEnabled: Boolean = false,
+    val lockTimeoutSeconds: Int = 0
+) {
+    val hasPinConfigured: Boolean
+        get() = pinHash.isNotBlank() && pinSalt.isNotBlank()
+}
+
+data class UpdateSettings(
+    val lastCheckMillis: Long = 0L,
+    val dismissedVersionCode: Int = 0
+)
+
 enum class AlertSoundOption(val titleFa: String) {
     SOFT_CHIME("آوای ملایم"),
     ADHAN_CHIME("ندای آرام معنوی"),
@@ -168,7 +256,10 @@ data class AudioSettings(
     val clickSfxEnabled: Boolean = true,
     val successSfxEnabled: Boolean = true,
     val warningSfxEnabled: Boolean = true,
-    val sfxVolume: Float = 0.7f
+    val sfxVolume: Float = 0.7f,
+    val customAudioUri: String? = null,
+    val customAudioName: String? = null,
+    val autoStartMusic: Boolean = false
 )
 
 data class ReminderSettings(
@@ -208,6 +299,7 @@ data class PrayerSettings(
 
 data class WorkSettings(
     val dailyRequiredMinutes: Int = 480,
+    val expectedStartMinutes: Int = 8 * 60,
     val workingDays: Set<Int> = setOf(0, 1, 2, 3, 4), // شنبه تا چهارشنبه
     val weekendDays: Set<Int> = setOf(5, 6), // پنج‌شنبه و جمعه
     val useCustomSchedule: Boolean = false,
@@ -227,10 +319,15 @@ data class WorkSettings(
     val dateFormat: JalaliDateFormat = JalaliDateFormat.WEEKDAY_FULL,
     val isDemoModeEnabled: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val appThemeOption: AppThemeOption = AppThemeOption.CLASSIC_NAVY_TURQUOISE,
+    val cornerStyle: AppearanceCornerStyle = AppearanceCornerStyle.ROUNDED,
+    val compactCards: Boolean = false,
     val hasSeenIntro: Boolean = false,
     val audio: AudioSettings = AudioSettings(),
     val reminders: ReminderSettings = ReminderSettings(),
-    val prayer: PrayerSettings = PrayerSettings()
+    val prayer: PrayerSettings = PrayerSettings(),
+    val appLock: AppLockSettings = AppLockSettings(),
+    val updateState: UpdateSettings = UpdateSettings()
 ) {
     fun requiredMinutesForDay(date: JalaliDate, isOfficialOrCustomHoliday: Boolean): Int {
         if (isOfficialOrCustomHoliday) return 0
@@ -286,8 +383,31 @@ data class MonthlyReportSummary(
     val medicalLeaveDays: Int,
     val hourlyLeaveMinutes: Int,
     val businessTripDays: Int,
-    val records: List<AttendanceRecord>
+    val records: List<AttendanceRecord>,
+    val totalLatenessMinutes: Int = 0
 ) {
     val totalAbsenceDays: Int
         get() = authorizedAbsenceDays + unauthorizedAbsenceDays
 }
+
+data class PeriodStatsSummary(
+    val label: String,
+    val totalWorkMinutes: Int,
+    val totalOvertimeMinutes: Int,
+    val totalShortageMinutes: Int,
+    val totalLatenessMinutes: Int,
+    val attendanceDays: Int,
+    val absenceDays: Int,
+    val leaveDays: Int,
+    val hourlyLeaveMinutes: Int,
+    val businessTripDays: Int,
+    val records: List<AttendanceRecord>
+)
+
+data class DailyTrendPoint(
+    val day: Int,
+    val workMinutes: Int,
+    val overtimeMinutes: Int,
+    val shortageMinutes: Int,
+    val latenessMinutes: Int
+)

@@ -20,7 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,6 +33,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,9 +50,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
@@ -52,13 +62,13 @@ import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
 import com.example.ui.ReportsUiState
 import com.example.ui.components.AttendanceRecordCard
+import com.example.ui.components.ChartBarEntry
 import com.example.ui.components.ConfirmActionDialog
-import com.example.ui.theme.StatusAbsence
-import com.example.ui.theme.StatusLeave
-import com.example.ui.theme.StatusMission
-import com.example.ui.theme.StatusOvertime
-import com.example.ui.theme.StatusShortage
-import com.example.ui.theme.StatusWork
+import com.example.ui.components.ProBadgeChip
+import com.example.ui.components.ProFeatureLockedCard
+import com.example.ui.components.WorkTrendBarChart
+import com.example.ui.theme.karbanAppearance
+import com.example.ui.theme.karbanColors
 
 private enum class ReportFilter(val label: String) {
     ALL("همه"),
@@ -68,19 +78,31 @@ private enum class ReportFilter(val label: String) {
     MISSION("ماموریت")
 }
 
+private enum class ReportPeriodView(val label: String) {
+    MONTHLY("ماهانه"),
+    WEEKLY("هفتگی"),
+    DAILY("روزانه")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReportsScreen(
     uiState: ReportsUiState,
+    isProUnlocked: Boolean,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onGoCurrentMonth: () -> Unit,
     onExportCsv: (MonthlyReportSummary) -> Unit,
+    onExportPdf: (MonthlyReportSummary, String) -> Unit,
+    onExportExcel: (MonthlyReportSummary, String) -> Unit,
+    onRequestImportFile: () -> Unit,
+    onOpenProUpgrade: () -> Unit,
     onEditRecord: (AttendanceRecord) -> Unit,
     onDeleteRecord: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeFilter by remember { mutableStateOf(ReportFilter.ALL) }
+    var periodView by remember { mutableStateOf(ReportPeriodView.MONTHLY) }
     var pendingDelete by remember { mutableStateOf<AttendanceRecord?>(null) }
 
     pendingDelete?.let { target ->
@@ -95,7 +117,11 @@ fun ReportsScreen(
         )
     }
 
+    val colors = MaterialTheme.karbanColors
+    val appearance = MaterialTheme.karbanAppearance
     val summary = uiState.summary
+    val periodTitle = "${JalaliDate.MONTH_NAMES[uiState.month - 1]} ${PersianFormatters.toPersianDigits(uiState.year)}"
+
     val filteredRecords = remember(summary.records, activeFilter) {
         when (activeFilter) {
             ReportFilter.ALL -> summary.records
@@ -106,21 +132,28 @@ fun ReportsScreen(
         }
     }
 
+    val weeklyStats = remember(summary.records, uiState.year, uiState.month, uiState.settings) {
+        WorkCalculator.summarizeWeeklyForMonth(uiState.year, uiState.month, summary.records, uiState.settings)
+    }
+    val dailyTrend = remember(summary.records, uiState.year, uiState.month, uiState.settings) {
+        WorkCalculator.dailyTrendForMonth(uiState.year, uiState.month, summary.records, uiState.settings)
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("reports_screen"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (appearance.compactCards) 10.dp else 14.dp)
     ) {
-        // Month Switcher + Export CSV
+        // Month Switcher + Exports & Import
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(appearance.cardCornerDp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(appearance.cardPaddingDp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -139,7 +172,7 @@ fun ReportsScreen(
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "گزارش ${JalaliDate.MONTH_NAMES[uiState.month - 1]} ${PersianFormatters.toPersianDigits(uiState.year)}",
+                                text = "گزارش $periodTitle",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -161,9 +194,10 @@ fun ReportsScreen(
                         }
                     }
 
+                    // Free CSV Export
                     Button(
                         onClick = { onExportCsv(summary) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(appearance.buttonCornerDp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -177,18 +211,208 @@ fun ReportsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("خروجی گزارش ماهانه (CSV)")
                     }
+
+                    // Pro Export & Import Row
+                    if (isProUnlocked) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onExportPdf(summary, periodTitle) },
+                                shape = RoundedCornerShape(appearance.buttonCornerDp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("export_pdf_button")
+                            ) {
+                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("PDF", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onExportExcel(summary, periodTitle) },
+                                shape = RoundedCornerShape(appearance.buttonCornerDp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("export_excel_button")
+                            ) {
+                                Icon(Icons.Outlined.TableChart, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("اکسل", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onRequestImportFile,
+                                shape = RoundedCornerShape(appearance.buttonCornerDp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("import_report_button")
+                            ) {
+                                Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("وارد کردن", maxLines = 1)
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Monthly Hours & Visual Proportion Bar
+        // Pro Segmented Daily / Weekly / Monthly Selector & Charts
+        item {
+            if (isProUnlocked) {
+                Card(
+                    shape = RoundedCornerShape(appearance.cardCornerDp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(appearance.cardPaddingDp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "آمار و نمودار تحلیلی",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            ProBadgeChip(label = "Pro")
+                        }
+
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            ReportPeriodView.entries.forEachIndexed { idx, pv ->
+                                SegmentedButton(
+                                    selected = periodView == pv,
+                                    onClick = { periodView = pv },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = idx,
+                                        count = ReportPeriodView.entries.size
+                                    ),
+                                    modifier = Modifier.testTag("report_period_${pv.name}")
+                                ) {
+                                    Text(pv.label)
+                                }
+                            }
+                        }
+
+                        when (periodView) {
+                            ReportPeriodView.DAILY -> {
+                                val entries = dailyTrend.map { pt ->
+                                    ChartBarEntry(
+                                        label = pt.day.toString(),
+                                        primaryMinutes = pt.workMinutes,
+                                        secondaryMinutes = pt.overtimeMinutes
+                                    )
+                                }
+                                WorkTrendBarChart(
+                                    entries = entries,
+                                    primaryColor = colors.chartWork,
+                                    secondaryColor = colors.chartOvertime,
+                                    primaryLegend = "کارکرد روزانه",
+                                    secondaryLegend = "اضافه‌کاری"
+                                )
+                            }
+                            ReportPeriodView.WEEKLY -> {
+                                val entries = weeklyStats.mapIndexed { i, w ->
+                                    ChartBarEntry(
+                                        label = "هفته ${i + 1}",
+                                        primaryMinutes = w.totalWorkMinutes,
+                                        secondaryMinutes = w.totalOvertimeMinutes
+                                    )
+                                }
+                                WorkTrendBarChart(
+                                    entries = entries,
+                                    primaryColor = colors.chartWork,
+                                    secondaryColor = colors.chartOvertime,
+                                    primaryLegend = "کارکرد هفتگی",
+                                    secondaryLegend = "اضافه‌کاری"
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                weeklyStats.forEach { week ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(
+                                                    text = week.label,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "حضور: ${PersianFormatters.toPersianDigits(week.attendanceDays)} روز • تاخیر: ${PersianFormatters.formatDurationCompact(week.totalLatenessMinutes)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    text = PersianFormatters.formatDurationCompact(week.totalWorkMinutes),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.chartWork
+                                                )
+                                                if (week.totalOvertimeMinutes > 0) {
+                                                    Text(
+                                                        text = "+${PersianFormatters.formatDurationCompact(week.totalOvertimeMinutes)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = colors.chartOvertime
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            ReportPeriodView.MONTHLY -> {
+                                val entries = listOf(
+                                    ChartBarEntry("کارکرد", summary.totalWorkMinutes),
+                                    ChartBarEntry("اضافه", summary.totalOvertimeMinutes),
+                                    ChartBarEntry("کسری", summary.totalShortageMinutes),
+                                    ChartBarEntry("تاخیر", summary.totalLatenessMinutes)
+                                )
+                                WorkTrendBarChart(
+                                    entries = entries,
+                                    primaryColor = colors.chartWork,
+                                    secondaryColor = colors.chartOvertime,
+                                    primaryLegend = "مقایسه ساعت‌های ماه",
+                                    secondaryLegend = "اضافه‌کاری"
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                ProFeatureLockedCard(
+                    title = "گزارش پیشرفته، PDF، اکسل و وارد کردن فایل",
+                    description = "آمار روزانه/هفتگی/ماهانه، نمودارهای تحلیلی، خروجی PDF فارسی، اکسل و بازیابی فایل‌ها",
+                    onUpgradeClick = onOpenProUpgrade,
+                    modifier = Modifier.testTag("reports_pro_locked_card")
+                )
+            }
+        }
+
+        // Monthly Hours & Visual Proportion Bar (Available to Free & Pro)
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(appearance.cardCornerDp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(appearance.cardPaddingDp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
@@ -204,17 +428,17 @@ fun ReportsScreen(
                         SummaryStatTile(
                             label = "مجموع کارکرد",
                             value = PersianFormatters.formatDurationCompact(summary.totalWorkMinutes),
-                            color = StatusWork
+                            color = colors.chartWork
                         )
                         SummaryStatTile(
                             label = "اضافه‌کاری",
                             value = PersianFormatters.formatDurationCompact(summary.totalOvertimeMinutes),
-                            color = StatusOvertime
+                            color = colors.chartOvertime
                         )
                         SummaryStatTile(
                             label = "کسری کار",
                             value = PersianFormatters.formatDurationCompact(summary.totalShortageMinutes),
-                            color = StatusShortage
+                            color = colors.chartShortage
                         )
                     }
 
@@ -239,15 +463,15 @@ fun ReportsScreen(
                             val shW = (summary.totalShortageMinutes.toFloat() / totalBar) * w
                             var x = 0f
                             if (workW > 0f) {
-                                drawRect(color = StatusWork, topLeft = Offset(x, 0f), size = Size(workW, h))
+                                drawRect(color = colors.chartWork, topLeft = Offset(x, 0f), size = Size(workW, h))
                                 x += workW
                             }
                             if (otW > 0f) {
-                                drawRect(color = StatusOvertime, topLeft = Offset(x, 0f), size = Size(otW, h))
+                                drawRect(color = colors.chartOvertime, topLeft = Offset(x, 0f), size = Size(otW, h))
                                 x += otW
                             }
                             if (shW > 0f) {
-                                drawRect(color = StatusShortage, topLeft = Offset(x, 0f), size = Size(shW, h))
+                                drawRect(color = colors.chartShortage, topLeft = Offset(x, 0f), size = Size(shW, h))
                             }
                         }
                     }
@@ -255,34 +479,39 @@ fun ReportsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     ReportKeyValueRow(
+                        label = "مجموع تاخیر ورود",
+                        value = PersianFormatters.formatDurationWords(summary.totalLatenessMinutes),
+                        accent = colors.chartLateness
+                    )
+                    ReportKeyValueRow(
                         label = "روزهای حضور کاری",
                         value = "${PersianFormatters.toPersianDigits(summary.attendanceDays)} روز",
-                        accent = StatusWork
+                        accent = colors.chartWork
                     )
                     ReportKeyValueRow(
                         label = "روزهای غیبت (موجه / غیرموجه)",
                         value = "${PersianFormatters.toPersianDigits(summary.totalAbsenceDays)} روز (${PersianFormatters.toPersianDigits(summary.authorizedAbsenceDays)} / ${PersianFormatters.toPersianDigits(summary.unauthorizedAbsenceDays)})",
-                        accent = StatusAbsence
+                        accent = colors.chartAbsence
                     )
                     ReportKeyValueRow(
                         label = "مرخصی استحقاقی",
                         value = "${PersianFormatters.toPersianDigits(summary.annualLeaveDays)} روز",
-                        accent = StatusLeave
+                        accent = colors.chartLeave
                     )
                     ReportKeyValueRow(
                         label = "مرخصی استعلاجی",
                         value = "${PersianFormatters.toPersianDigits(summary.medicalLeaveDays)} روز",
-                        accent = StatusLeave
+                        accent = colors.chartLeave
                     )
                     ReportKeyValueRow(
                         label = "مجموع مرخصی ساعتی",
                         value = PersianFormatters.formatDurationWords(summary.hourlyLeaveMinutes),
-                        accent = StatusLeave
+                        accent = colors.chartLeave
                     )
                     ReportKeyValueRow(
                         label = "ماموریت کاری",
                         value = "${PersianFormatters.toPersianDigits(summary.businessTripDays)} روز",
-                        accent = StatusMission
+                        accent = colors.chartMission
                     )
                 }
             }
@@ -315,16 +544,22 @@ fun ReportsScreen(
         if (filteredRecords.isEmpty()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(appearance.cardCornerDp),
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "در این ماه رکوردی مطابق فیلتر انتخاب‌شده وجود ندارد.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Description, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "در این ماه رکوردی مطابق فیلتر انتخاب‌شده وجود ندارد.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         } else {
@@ -346,7 +581,7 @@ fun ReportsScreen(
 private fun SummaryStatTile(
     label: String,
     value: String,
-    color: androidx.compose.ui.graphics.Color
+    color: Color
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -368,7 +603,7 @@ private fun SummaryStatTile(
 private fun ReportKeyValueRow(
     label: String,
     value: String,
-    accent: androidx.compose.ui.graphics.Color
+    accent: Color
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),

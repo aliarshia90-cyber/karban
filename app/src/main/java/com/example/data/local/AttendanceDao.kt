@@ -72,6 +72,24 @@ interface AttendanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPrayerTimes(entity: PrayerTimesCacheEntity)
 
+    @Query("SELECT * FROM custom_alarms ORDER BY minutes_of_day ASC, id ASC")
+    fun observeCustomAlarms(): Flow<List<CustomAlarmEntity>>
+
+    @Query("SELECT * FROM custom_alarms WHERE is_enabled = 1 ORDER BY minutes_of_day ASC, id ASC")
+    suspend fun getEnabledCustomAlarmsSnapshot(): List<CustomAlarmEntity>
+
+    @Query("SELECT * FROM custom_alarms ORDER BY minutes_of_day ASC, id ASC")
+    suspend fun getAllCustomAlarmsSnapshot(): List<CustomAlarmEntity>
+
+    @Query("SELECT * FROM custom_alarms WHERE id = :id LIMIT 1")
+    suspend fun getCustomAlarmById(id: Long): CustomAlarmEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomAlarm(alarm: CustomAlarmEntity): Long
+
+    @Query("DELETE FROM custom_alarms WHERE id = :id")
+    suspend fun deleteCustomAlarmById(id: Long)
+
     @Transaction
     suspend fun replaceAllData(
         records: List<AttendanceRecordEntity>,

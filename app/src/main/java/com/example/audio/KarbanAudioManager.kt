@@ -5,19 +5,32 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.media.SoundPool
+import android.net.Uri
 import com.example.R
 import com.example.domain.model.AlertSoundOption
 import com.example.domain.model.AudioSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class KarbanAudioManager(context: Context) {
 
     private val appContext = context.applicationContext
 
     private var currentSettings: AudioSettings = AudioSettings()
+    private var isProUnlocked: Boolean = false
     private var isAppInForeground: Boolean = true
+    private var userPausedThisSession: Boolean = false
+    private var activeSourceKey: String? = null
 
     private var ambientPlayer: MediaPlayer? = null
     private var previewPlayer: MediaPlayer? = null
+
+    private val _isAmbientPlaying = MutableStateFlow(false)
+    val isAmbientPlaying: StateFlow<Boolean> = _isAmbientPlaying.asStateFlow()
+
+    private val _audioErrorMessage = MutableStateFlow<String?>(null)
+    val audioErrorMessage: StateFlow<String?> = _audioErrorMessage.asStateFlow()
 
     private val soundPool: SoundPool = SoundPool.Builder()
         .setMaxStreams(3)
@@ -34,8 +47,18 @@ class KarbanAudioManager(context: Context) {
     private val warningSoundId: Int = soundPool.load(appContext, R.raw.sfx_warning, 1)
     private val adhanChimeSoundId: Int = soundPool.load(appContext, R.raw.adhan_chime, 1)
 
-    fun updateSettings(settings: AudioSettings) {
+    fun updateSettings(settings: AudioSettings, proUnlocked: Boolean = isProUnlocked) {
+        val prevSource = effectiveSourceKey(currentSettings, isProUnlocked)
+        val newSource = effectiveSourceKey(settings, proUnlocked)
+        val prevEnabled = currentSettings.ambientEnabled
         currentSettings = settings
+        isProUnlocked = proUnlocked
+
+        if (prevSource != newSource || (!prevEnabled && settings.ambientEnabled)) {
+            userPausedThisSession = false
+            _audioErrorMessage.value = null
+            pauseAndReleaseAmbient()
+        }
         syncAmbientPlayback()
     }
 
@@ -45,31 +68,128 @@ class KarbanAudioManager(context: Context) {
             pauseAndReleaseAmbient()
             stopPreview()
         } else {
+            if (isProUnlocked && currentSettings.autoStartMusic && currentSettings.ambientEnabled) {
+                userPausedThisSession = false
+            }
             syncAmbientPlayback()
         }
     }
 
-    private fun syncAmbientPlayback() {
-        if (!isAppInForeground || !currentSettings.ambientEnabled || currentSettings.ambientVolume <= 0.01f) {
-            pauseAndReleaseAmbient()
+    fun playAmbient() {
+        userPausedThisSession = false
+        _audioErrorMessage.value = null
+        syncAmbientPlayback(forceEvenIfPaused = true)
+    }
+
+    fun pauseAmbient() {
+        userPausedThisSession = true
+        ambientPlayer?.let { player ->
+            runCatching {
+                if (player.isPlaying) player.pause()
+            }
+        }
+        _isAmbientPlaying.value = false
+    }
+
+    fun stopAmbient() {
+        userPausedThisSession = true
+        pauseAndReleaseAmbient()
+    }
+
+    fun clearAudioError() {
+        _audioErrorMessage.value = null
+    }
+
+    private fun effectiveSourceKey(settings: AudioSettings, proUnlocked: Boolean): String {
+        val custom = if (proUnlocked) settings.customAudioUri?.takeIf { it.isNotBlank() } else null
+        return custom ?: "raw:ambient_calm"
+    }
+
+    private fun syncAmbientPlayback(forceEvenIfPaused: Boolean = false) {
+        val shouldPlay = isAppInForeground &&
+            currentSettings.ambientEnabled &&
+            currentSettings.ambientVolume > 0.01f &&
+            (!userPausedThisSession || forceEvenIfPaused)
+
+        if (!shouldPlay) {
+            if (!currentSettings.ambientEnabled || !isAppInForeground) {
+                pauseAndReleaseAmbient()
+            } else {
+                ambientPlayer?.let { p ->
+                    runCatching { if (p.isPlaying) p.pause() }
+                }
+                _isAmbientPlaying.value = false
+            }
             return
         }
 
-        val vol = perceptualVolume(currentSettings.ambientVolume) * 0.45f
-        val player = ambientPlayer
-        if (player != null) {
+        val vol = perceptualVolume(currentSettings.ambientVolume) * 0.55f
+        val targetSource = effectiveSourceKey(currentSettings, isProUnlocked)
+        val existingPlayer = ambientPlayer
+        if (existingPlayer != null && activeSourceKey == targetSource) {
             runCatching {
-                player.setVolume(vol, vol)
-                if (!player.isPlaying) player.start()
+                existingPlayer.setVolume(vol, vol)
+                if (!existingPlayer.isPlaying) existingPlayer.start()
+                _isAmbientPlaying.value = existingPlayer.isPlaying
+            }.onFailure {
+                pauseAndReleaseAmbient()
+                createAndStartAmbient(targetSource, vol)
             }
         } else {
-            runCatching {
-                MediaPlayer.create(appContext, R.raw.ambient_calm)?.apply {
-                    isLooping = true
-                    setVolume(vol, vol)
-                    start()
-                    ambientPlayer = this
+            pauseAndReleaseAmbient()
+            createAndStartAmbient(targetSource, vol)
+        }
+    }
+
+    private fun createAndStartAmbient(sourceKey: String, vol: Float) {
+        if (sourceKey != "raw:ambient_calm") {
+            val uri = runCatching { Uri.parse(sourceKey) }.getOrNull()
+            if (uri != null) {
+                val customResult = runCatching {
+                    MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
+                        setDataSource(appContext, uri)
+                        isLooping = true
+                        setVolume(vol, vol)
+                        setOnErrorListener { mp, _, _ ->
+                            runCatching { mp.release() }
+                            if (ambientPlayer === mp) {
+                                ambientPlayer = null
+                                activeSourceKey = null
+                            }
+                            _isAmbientPlaying.value = false
+                            _audioErrorMessage.value = "پخش فایل صوتی انتخاب‌شده با خطا مواجه شد."
+                            true
+                        }
+                        prepare()
+                        start()
+                    }
                 }
+                customResult.onSuccess { mp ->
+                    ambientPlayer = mp
+                    activeSourceKey = sourceKey
+                    _isAmbientPlaying.value = true
+                    _audioErrorMessage.value = null
+                    return
+                }.onFailure {
+                    _audioErrorMessage.value = "فایل موسیقی انتخاب‌شده در دسترس نیست یا حذف شده است؛ پخش موسیقی پیش‌فرض جایگزین شد."
+                }
+            }
+        }
+
+        runCatching {
+            MediaPlayer.create(appContext, R.raw.ambient_calm)?.apply {
+                isLooping = true
+                setVolume(vol, vol)
+                start()
+                ambientPlayer = this
+                activeSourceKey = "raw:ambient_calm"
+                _isAmbientPlaying.value = true
             }
         }
     }
@@ -82,6 +202,8 @@ class KarbanAudioManager(context: Context) {
             }
         }
         ambientPlayer = null
+        activeSourceKey = null
+        _isAmbientPlaying.value = false
     }
 
     fun playClick() {

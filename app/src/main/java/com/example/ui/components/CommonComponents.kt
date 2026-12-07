@@ -72,6 +72,7 @@ import com.example.ui.theme.StatusMission
 import com.example.ui.theme.StatusOvertime
 import com.example.ui.theme.StatusShortage
 import com.example.ui.theme.StatusWork
+import com.example.ui.theme.karbanAppearance
 
 fun RecordType.accentColor(): Color = when (this) {
     RecordType.WORK -> StatusWork
@@ -131,11 +132,12 @@ fun AttendanceRecordCard(
     showDateHeader: Boolean = true
 ) {
     val accent = record.recordType.accentColor()
+    val appearance = MaterialTheme.karbanAppearance
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("record_card_${record.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(appearance.cardCornerDp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {

@@ -14,12 +14,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Mosque
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -27,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -53,13 +58,15 @@ import com.example.domain.model.PrayerSettings
 import com.example.domain.model.ReminderSettings
 import com.example.domain.model.ThemeMode
 import com.example.ui.components.PersianTimePickerDialog
+import com.example.ui.components.ProBadgeChip
+import com.example.ui.theme.karbanAppearance
 
 @Composable
 fun ThemeSettingsSection(
     themeMode: ThemeMode,
     onSelectTheme: (ThemeMode) -> Unit
 ) {
-    SettingsSectionCard(title = "ظاهر و پوسته برنامه", icon = Icons.Outlined.DarkMode) {
+    SettingsSectionCard(title = "حالت روشنایی پوسته", icon = Icons.Outlined.DarkMode) {
         ThemeMode.entries.forEach { mode ->
             Row(
                 modifier = Modifier
@@ -86,8 +93,17 @@ fun ThemeSettingsSection(
 @Composable
 fun AudioSettingsSection(
     audio: AudioSettings,
-    onUpdateAudio: ((AudioSettings) -> AudioSettings) -> Unit
+    isProUnlocked: Boolean,
+    isAmbientPlaying: Boolean,
+    audioErrorMessage: String?,
+    onUpdateAudio: ((AudioSettings) -> AudioSettings) -> Unit,
+    onPickCustomAudio: () -> Unit,
+    onClearCustomAudio: () -> Unit,
+    onPlayPauseAmbient: () -> Unit,
+    onStopAmbient: () -> Unit,
+    onOpenProUpgrade: () -> Unit
 ) {
+    val appearance = MaterialTheme.karbanAppearance
     SettingsSectionCard(title = "موسیقی پس‌زمینه و افکت‌های صوتی", icon = Icons.Outlined.MusicNote) {
         SwitchRow(
             title = "موسیقی آرام پس‌زمینه",
@@ -107,6 +123,147 @@ fun AudioSettingsSection(
                 onValueChange = { v -> onUpdateAudio { it.copy(ambientVolume = v) } },
                 valueRange = 0f..1f
             )
+
+            // Playback controls (Play/Pause/Stop)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onPlayPauseAmbient,
+                    shape = RoundedCornerShape(appearance.buttonCornerDp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("audio_play_pause_button")
+                ) {
+                    Icon(
+                        imageVector = if (isAmbientPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (isAmbientPlaying) "توقف موقت" else "پخش")
+                }
+                OutlinedButton(
+                    onClick = onStopAmbient,
+                    shape = RoundedCornerShape(appearance.buttonCornerDp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("audio_stop_button")
+                ) {
+                    Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("توقف کامل")
+                }
+            }
+        }
+
+        audioErrorMessage?.let { err ->
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+
+        // Pro: Custom Music File from Device Storage
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AudioFile,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "انتخاب موسیقی از حافظه گوشی",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    ProBadgeChip(label = if (isProUnlocked) "Pro" else "نسخه حرفه‌ای")
+                }
+
+                if (isProUnlocked) {
+                    val fileLabel = audio.customAudioName?.takeIf { it.isNotBlank() }
+                        ?: "آهنگ پیش‌فرض کاربان (فعال)"
+                    Text(
+                        text = "فایل انتخاب‌شده: $fileLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onPickCustomAudio,
+                            shape = RoundedCornerShape(appearance.buttonCornerDp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pick_custom_audio_button")
+                        ) {
+                            Text("انتخاب فایل صوتی")
+                        }
+                        if (!audio.customAudioUri.isNullOrBlank()) {
+                            IconButton(
+                                onClick = onClearCustomAudio,
+                                modifier = Modifier.testTag("clear_custom_audio_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "بازگشت به موسیقی پیش‌فرض"
+                                )
+                            }
+                        }
+                    }
+                    SwitchRow(
+                        title = "شروع خودکار موسیقی هنگام باز شدن",
+                        subtitle = "در صورت فعال بودن موسیقی پس‌زمینه",
+                        checked = audio.autoStartMusic,
+                        onCheckedChange = { auto -> onUpdateAudio { it.copy(autoStartMusic = auto) } },
+                        testTag = "auto_start_music_switch"
+                    )
+                } else {
+                    Text(
+                        text = "در نسخه رایگان موسیقی آرام پیش‌فرض در دسترس است. برای انتخاب فایل صوتی دلخواه از حافظه گوشی به نسخه حرفه‌ای ارتقا دهید.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = onOpenProUpgrade,
+                        shape = RoundedCornerShape(appearance.buttonCornerDp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_audio_upgrade_button")
+                    ) {
+                        Text("باز کردن با نسخه حرفه‌ای")
+                    }
+                }
+            }
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -192,7 +349,7 @@ fun RemindersSettingsSection(
         )
     }
 
-    SettingsSectionCard(title = "یادآورها و اعلان‌ها", icon = Icons.Outlined.NotificationsActive) {
+    SettingsSectionCard(title = "یادآورها و اعلان‌های روزانه", icon = Icons.Outlined.NotificationsActive) {
         if (!hasNotificationPermission) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -201,7 +358,7 @@ fun RemindersSettingsSection(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "برای نمایش یادآورها، مجوز اعلان سیستم لازم است.",
+                        text = "برای نمایش یادآورها و زنگ‌های هشدار، مجوز اعلان سیستم لازم است.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(onClick = onRequestNotificationPermission, modifier = Modifier.fillMaxWidth()) {
@@ -361,6 +518,7 @@ fun PrayerAndAboutLinksSection(
     onOpenAbout: () -> Unit,
     onReplayIntro: () -> Unit
 ) {
+    val appearance = MaterialTheme.karbanAppearance
     SettingsSectionCard(title = "اوقات شرعی و معرفی برنامه", icon = Icons.Outlined.Mosque) {
         Text(
             text = "شهر فعلی: ${prayerSettings.cityName} • روش: ${prayerSettings.method.titleFa}",
@@ -369,7 +527,7 @@ fun PrayerAndAboutLinksSection(
         )
         Button(
             onClick = onOpenPrayerTimes,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(appearance.buttonCornerDp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_open_prayer_btn")
@@ -385,7 +543,7 @@ fun PrayerAndAboutLinksSection(
         ) {
             OutlinedButton(
                 onClick = onOpenAbout,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(appearance.buttonCornerDp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("settings_open_about_btn")
@@ -396,7 +554,7 @@ fun PrayerAndAboutLinksSection(
             }
             OutlinedButton(
                 onClick = onReplayIntro,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(appearance.buttonCornerDp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("settings_replay_intro_btn")
@@ -413,8 +571,9 @@ private fun SettingsSectionCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     content: @Composable () -> Unit
 ) {
+    val appearance = MaterialTheme.karbanAppearance
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(appearance.cardCornerDp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier.fillMaxWidth()
@@ -422,7 +581,7 @@ private fun SettingsSectionCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(appearance.cardPaddingDp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(

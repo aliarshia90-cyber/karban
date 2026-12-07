@@ -1,40 +1,56 @@
 package com.example
 
+import android.app.NotificationManager
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.Build
 import androidx.room.Room
-import androidx.sqlite.db.SupportSQLiteDatabase
-import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
-import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.export.BackupAndExportManager
+import com.example.data.export.ImportSourceKind
+import com.example.data.export.PdfReportExporter
 import com.example.data.local.AttendanceRecordEntity
+import com.example.data.local.CustomAlarmEntity
 import com.example.data.local.KarbanDatabase
 import com.example.data.local.PrayerTimesCacheEntity
 import com.example.data.preferences.SettingsRepository
+import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
+import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.AppLockSettings
+import com.example.domain.model.AppThemeOption
+import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.PrayerCalculationMethod
+import com.example.domain.model.ProEntitlement
 import com.example.domain.model.RecordType
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.UpdateSettings
 import com.example.domain.model.WorkSettings
+import com.example.domain.pro.ProEntitlementVerifier
 import com.example.notifications.AlarmScheduler
 import com.example.notifications.NotificationHelper
+import com.example.update.UpdateChecker
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -70,7 +86,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `room database persists attendance records and prayer cache`() = runTest {
+    fun `room database persists attendance records, prayer cache, and custom alarms`() = runTest {
         val dao = db.attendanceDao()
         val record = AttendanceRecord(
             date = JalaliDate(1405, 9, 16),
@@ -107,15 +123,32 @@ class ExampleRobolectricTest {
         )
         assertNotNull(cached)
         assertEquals(315, cached?.fajrMinutes)
+
+        val alarm = CustomAlarm(
+            label = "زنگ ناهار",
+            minutesOfDay = 13 * 60,
+            activeWeekdays = setOf(0, 1, 2, 3),
+            isEnabled = true,
+            sound = AlertSoundOption.SOFT_CHIME,
+            volume = 0.8f
+        )
+        val alarmId = dao.upsertCustomAlarm(CustomAlarmEntity.fromDomain(alarm))
+        val alarms = dao.observeCustomAlarms().first()
+        assertEquals(1, alarms.size)
+        assertEquals(alarmId, alarms.first().id)
+        assertEquals("زنگ ناهار", alarms.first().label)
+        assertEquals(1, dao.getEnabledCustomAlarmsSnapshot().size)
+
+        dao.deleteCustomAlarmById(alarmId)
+        assertEquals(0, dao.getAllCustomAlarmsSnapshot().size)
     }
 
     @Test
-    fun `migration 1 to 2 preserves existing v1 records and adds prayer cache`() = runTest {
+    fun `migration 1 to 2 to 3 preserves existing v1 records and adds custom alarms table`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbFile = context.getDatabasePath("migration_test_karban.db")
+        val dbFile = context.getDatabasePath("migration_test_karban_v3.db")
         if (dbFile.exists()) dbFile.delete()
 
-        // Create authentic v1 schema and insert a v1 record
         val v1Helper = object : SQLiteOpenHelper(context, dbFile.name, null, 1) {
             override fun onCreate(sqLiteDatabase: SQLiteDatabase) {
                 sqLiteDatabase.execSQL(
@@ -172,46 +205,106 @@ class ExampleRobolectricTest {
         v1Helper.close()
 
         val migratedDb = Room.databaseBuilder(context, KarbanDatabase::class.java, dbFile.name)
-            .addMigrations(KarbanDatabase.MIGRATION_1_2)
+            .addMigrations(KarbanDatabase.MIGRATION_1_2, KarbanDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 
-        val records = migratedDb.attendanceDao().getAllRecordsSnapshot()
+        val dao = migratedDb.attendanceDao()
+        val records = dao.getAllRecordsSnapshot()
         assertEquals(1, records.size)
         assertEquals("رکورد قدیمی", records.first().notes)
+
+        val newAlarmId = dao.upsertCustomAlarm(
+            CustomAlarmEntity.fromDomain(
+                CustomAlarm(label = "پس از مهاجرت", minutesOfDay = 9 * 60)
+            )
+        )
+        assertTrue(newAlarmId > 0L)
+        assertEquals(1, dao.getAllCustomAlarmsSnapshot().size)
 
         migratedDb.close()
         dbFile.delete()
     }
 
     @Test
-    fun `settings repository persists theme, audio, reminders, and prayer settings`() = runTest {
+    fun `settings repository persists pro settings, entitlement verification, audio, and app lock`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = SettingsRepository(context)
         repo.updateSettings {
             it.copy(
                 dailyRequiredMinutes = 450,
+                expectedStartMinutes = 8 * 60 + 30,
                 themeMode = ThemeMode.DARK,
+                appThemeOption = AppThemeOption.PRO_ELEGANT_PURPLE,
+                cornerStyle = AppearanceCornerStyle.SOFT_PILL,
+                compactCards = true,
                 hasSeenIntro = true,
-                audio = it.audio.copy(ambientEnabled = true, ambientVolume = 0.5f),
+                audio = it.audio.copy(
+                    ambientEnabled = true,
+                    ambientVolume = 0.5f,
+                    customAudioUri = "content://media/external/audio/123",
+                    customAudioName = "track.mp3",
+                    autoStartMusic = true
+                ),
                 reminders = it.reminders.copy(masterEnabled = true, arrivalEnabled = true, arrivalMinutes = 495),
-                prayer = it.prayer.copy(adhanMasterEnabled = true, cityId = "tehran", cityName = "تهران")
+                prayer = it.prayer.copy(adhanMasterEnabled = true, cityId = "tehran", cityName = "تهران"),
+                appLock = AppLockSettings(
+                    isEnabled = true,
+                    pinHash = "hash",
+                    pinSalt = "salt",
+                    recoveryHash = "rhash",
+                    recoverySalt = "rsalt",
+                    biometricEnabled = true,
+                    lockTimeoutSeconds = 60
+                ),
+                updateState = UpdateSettings(lastCheckMillis = 1234567L, dismissedVersionCode = 2)
             )
         }
         val snapshot = repo.getSnapshot()
         assertEquals(450, snapshot.dailyRequiredMinutes)
+        assertEquals(8 * 60 + 30, snapshot.expectedStartMinutes)
         assertEquals(ThemeMode.DARK, snapshot.themeMode)
+        assertEquals(AppThemeOption.PRO_ELEGANT_PURPLE, snapshot.appThemeOption)
+        assertEquals(AppearanceCornerStyle.SOFT_PILL, snapshot.cornerStyle)
+        assertTrue(snapshot.compactCards)
         assertTrue(snapshot.hasSeenIntro)
         assertTrue(snapshot.audio.ambientEnabled)
+        assertEquals("content://media/external/audio/123", snapshot.audio.customAudioUri)
+        assertEquals("track.mp3", snapshot.audio.customAudioName)
+        assertTrue(snapshot.audio.autoStartMusic)
         assertTrue(snapshot.reminders.masterEnabled)
         assertEquals(495, snapshot.reminders.arrivalMinutes)
         assertEquals("tehran", snapshot.prayer.cityId)
+        assertTrue(snapshot.appLock.isEnabled)
+        assertTrue(snapshot.appLock.biometricEnabled)
+        assertEquals(60, snapshot.appLock.lockTimeoutSeconds)
+        assertEquals(2, snapshot.updateState.dismissedVersionCode)
+
+        val verified = ProEntitlementVerifier.createVerifiedEntitlement(
+            productId = "karban_pro",
+            orderId = "ORD-1",
+            purchaseToken = "tok-1",
+            purchasedAtMillis = 1000L,
+            source = "bazaar"
+        )
+        repo.saveProEntitlement(verified)
+        assertTrue(repo.getEntitlementSnapshot().isProUnlocked)
+
+        // Unsigned/tampered entitlement must not unlock Pro
+        repo.saveProEntitlement(ProEntitlement(isProUnlocked = true, productId = "karban_pro"))
+        assertFalse(repo.getEntitlementSnapshot().isProUnlocked)
     }
 
     @Test
-    fun `notification channels and alarm scheduler run safely`() {
+    fun `notification channels and alarm schedulers including custom alarms run safely`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         NotificationHelper.ensureChannels(context)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            assertNotNull(nm.getNotificationChannel(NotificationHelper.CHANNEL_CUSTOM_ALARMS))
+        }
+
         val settings = WorkSettings()
         AlarmScheduler.syncAttendanceReminders(
             context,
@@ -221,10 +314,95 @@ class ExampleRobolectricTest {
             context,
             settings.prayer.copy(adhanMasterEnabled = true)
         )
+        val alarm = CustomAlarm(id = 7L, label = "هشدار تست", minutesOfDay = 9 * 60 + 15)
+        AlarmScheduler.syncCustomAlarms(context, listOf(alarm), isProUnlocked = true)
+        AlarmScheduler.cancelCustomAlarmById(context, 7L)
     }
 
     @Test
-    fun `json backup round trip works on Android runtime`() {
+    fun `pdf exporter lays out kpi summary and paginates multiple pages`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = WorkSettings()
+        val records = (1..35).map { idx ->
+            val day = ((idx - 1) % 30) + 1
+            AttendanceRecord(
+                id = idx.toLong(),
+                date = JalaliDate(1405, 9, day),
+                recordType = RecordType.WORK,
+                arrivalMinutes = 8 * 60 + 20,
+                departureMinutes = 17 * 60,
+                breakMinutes = 30,
+                netMinutes = 490,
+                overtimeMinutes = 10
+            )
+        }
+        val summary = WorkCalculator.summarizeMonth(1405, 9, records, settings)
+        val out = ByteArrayOutputStream()
+        var startedPages = 0
+        var finishedPages = 0
+        var wroteOutput = false
+
+        val fakeSession = object : com.example.data.export.PdfDocumentSession {
+            override fun startPage(width: Int, height: Int, pageNumber: Int): com.example.data.export.PdfPageSession {
+                startedPages++
+                val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bitmap)
+                return object : com.example.data.export.PdfPageSession {
+                    override val canvas: android.graphics.Canvas = canvas
+                    override fun finish() {
+                        finishedPages++
+                        bitmap.recycle()
+                    }
+                }
+            }
+
+            override fun writeTo(outputStream: java.io.OutputStream) {
+                wroteOutput = true
+                outputStream.write("%PDF-1.4\n".toByteArray(Charsets.US_ASCII))
+            }
+
+            override fun close() = Unit
+        }
+
+        fakeSession.use { session ->
+            PdfReportExporter.exportMonthlyPdfInternal(
+                context = context,
+                outputStream = out,
+                summary = summary,
+                periodTitle = "آذر ۱۴۰۵",
+                dateFormat = JalaliDateFormat.NUMERIC_SLASH,
+                settings = settings,
+                session = session
+            )
+        }
+
+        assertTrue(startedPages >= 2)
+        assertEquals(startedPages, finishedPages)
+        assertTrue(wroteOutput)
+        assertTrue(out.toString(Charsets.US_ASCII.name()).startsWith("%PDF-"))
+    }
+
+    @Test
+    fun `update checker parses remote json payload cleanly`() {
+        val validJson = """
+            {
+              "latestVersionCode": 3,
+              "latestVersionName": "1.1.0",
+              "changelogFa": "بهبود گزارش‌های پیشرفته و پوسته‌های حرفه‌ای",
+              "forceUpdate": false
+            }
+        """.trimIndent()
+        val parsed = UpdateChecker.parseUpdatePayload(validJson)
+        assertNotNull(parsed)
+        assertEquals(3, parsed?.latestVersionCode)
+        assertEquals("1.1.0", parsed?.latestVersionName)
+
+        assertNull(UpdateChecker.parseUpdatePayload("""{"latestVersionCode": 0}"""))
+        assertNull(UpdateChecker.parseUpdatePayload("not-json"))
+    }
+
+    @Test
+    fun `json backup v2 and excel xml export-import round trips work on Android runtime`() {
         val records = listOf(
             AttendanceRecord(
                 id = 10,
@@ -239,14 +417,47 @@ class ExampleRobolectricTest {
             )
         )
         val holidays = listOf(CustomHoliday("1405-09-20", "تعطیل آزمایشی"))
-        val settings = WorkSettings(dailyRequiredMinutes = 450, dateFormat = JalaliDateFormat.NUMERIC_SLASH)
+        val alarms = listOf(
+            CustomAlarm(
+                id = 5,
+                label = "یادآور شیفت عصر",
+                minutesOfDay = 14 * 60 + 15,
+                activeWeekdays = setOf(0, 2, 4),
+                isEnabled = true,
+                sound = AlertSoundOption.SOFT_CHIME,
+                volume = 0.75f
+            )
+        )
+        val settings = WorkSettings(
+            dailyRequiredMinutes = 450,
+            expectedStartMinutes = 8 * 60 + 15,
+            dateFormat = JalaliDateFormat.NUMERIC_SLASH,
+            appThemeOption = AppThemeOption.PRO_ELEGANT_PURPLE,
+            cornerStyle = AppearanceCornerStyle.SOFT_PILL,
+            compactCards = true
+        )
 
-        val json = BackupAndExportManager.exportToJson(records, holidays, settings)
-        val parsed = BackupAndExportManager.parseFromJson(json).getOrThrow()
+        val json = BackupAndExportManager.exportToJson(records, holidays, settings, alarms)
+        val parsed = BackupAndExportManager.parseImportedFile(json).getOrThrow()
 
+        assertEquals(ImportSourceKind.JSON_BACKUP, parsed.kind)
+        assertTrue(parsed.replacesAllExistingData)
         assertEquals(1, parsed.records.size)
         assertEquals("گزارش تست", parsed.records.first().notes)
         assertEquals(1, parsed.holidays.size)
+        assertEquals(1, parsed.customAlarms.size)
+        assertEquals("یادآور شیفت عصر", parsed.customAlarms.first().label)
         assertEquals(450, parsed.settings?.dailyRequiredMinutes)
+        assertEquals(AppThemeOption.PRO_ELEGANT_PURPLE, parsed.settings?.appThemeOption)
+        assertEquals(AppearanceCornerStyle.SOFT_PILL, parsed.settings?.cornerStyle)
+
+        val summary = WorkCalculator.summarizeMonth(1405, 9, records, settings)
+        val excelXml = BackupAndExportManager.exportExcelXml(summary, "آذر ۱۴۰۵", JalaliDateFormat.NUMERIC_SLASH, settings)
+        assertTrue(excelXml.contains("<Workbook"))
+        assertTrue(excelXml.contains("ss:RightToLeft=\"1\""))
+        val xmlPreview = BackupAndExportManager.parseImportedFile(excelXml).getOrThrow()
+        assertEquals(ImportSourceKind.EXCEL_XML_REPORT, xmlPreview.kind)
+        assertEquals(1, xmlPreview.records.size)
+        assertEquals("گزارش تست", xmlPreview.records.first().notes)
     }
 }

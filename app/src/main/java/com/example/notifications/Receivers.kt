@@ -3,11 +3,15 @@ package com.example.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.data.local.KarbanDatabase
 import com.example.data.preferences.SettingsRepository
 import com.example.domain.jalali.JalaliDate
+import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.PrayerKey
+import com.example.domain.pro.ProEntitlementVerifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class AttendanceAlarmReceiver : BroadcastReceiver() {
@@ -53,6 +57,43 @@ class AttendanceAlarmReceiver : BroadcastReceiver() {
     }
 }
 
+class CustomAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val alarmId = intent.getLongExtra(AlarmScheduler.EXTRA_CUSTOM_ALARM_ID, -1L)
+        if (alarmId <= 0L) return
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val appContext = context.applicationContext
+                val settingsRepo = SettingsRepository(appContext)
+                val entitlement = settingsRepo.proEntitlementFlow.first()
+                val isPro = ProEntitlementVerifier.isEntitlementValid(entitlement)
+                val dao = KarbanDatabase.getInstance(appContext).attendanceDao()
+                val alarm = dao.getCustomAlarmById(alarmId)?.toDomain()
+
+                if (isPro && alarm != null && alarm.isEnabled) {
+                    val todayDow = JalaliDate.today().persianDayOfWeek()
+                    if (alarm.activeWeekdays.contains(todayDow)) {
+                        val timeText = PersianFormatters.formatTimeOfDay(alarm.minutesOfDay)
+                        NotificationHelper.showNotification(
+                            context = appContext,
+                            channelId = NotificationHelper.CHANNEL_CUSTOM_ALARMS,
+                            notificationId = 3000 + (alarm.id % 500_000L).toInt(),
+                            title = alarm.label.ifBlank { "یادآور کاربان" },
+                            body = "زنگ سفارشی ساعت $timeText فرا رسید.",
+                            soundOption = alarm.sound,
+                            volume = alarm.volume
+                        )
+                    }
+                    AlarmScheduler.syncCustomAlarms(appContext, listOf(alarm), isProUnlocked = true)
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
+
 class PrayerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val keyName = intent.getStringExtra(AlarmScheduler.EXTRA_PRAYER_KEY) ?: return
@@ -88,9 +129,17 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val settings = SettingsRepository(context.applicationContext).getSnapshot()
-                AlarmScheduler.syncAttendanceReminders(context.applicationContext, settings.reminders)
-                AlarmScheduler.syncPrayerAlarms(context.applicationContext, settings.prayer)
+                val appContext = context.applicationContext
+                val settingsRepo = SettingsRepository(appContext)
+                val settings = settingsRepo.getSnapshot()
+                val isPro = ProEntitlementVerifier.isEntitlementValid(settingsRepo.proEntitlementFlow.first())
+                AlarmScheduler.syncAttendanceReminders(appContext, settings.reminders)
+                AlarmScheduler.syncPrayerAlarms(appContext, settings.prayer)
+                val customAlarms = KarbanDatabase.getInstance(appContext)
+                    .attendanceDao()
+                    .getEnabledCustomAlarmsSnapshot()
+                    .map { it.toDomain() }
+                AlarmScheduler.syncCustomAlarms(appContext, customAlarms, isProUnlocked = isPro)
             } finally {
                 pendingResult.finish()
             }

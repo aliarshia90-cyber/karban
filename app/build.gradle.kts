@@ -19,6 +19,24 @@ android {
     versionCode = 2
     versionName = "1.0.1"
 
+    val bazaarRsaKey = (System.getenv("BAZAAR_RSA_PUBLIC_KEY") ?: findProperty("BAZAAR_RSA_PUBLIC_KEY")?.toString() ?: "")
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    val bazaarProductId = (System.getenv("BAZAAR_PRO_PRODUCT_ID") ?: findProperty("BAZAAR_PRO_PRODUCT_ID")?.toString() ?: "")
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    val updateJsonUrl = (System.getenv("KARBAN_UPDATE_JSON_URL") ?: findProperty("KARBAN_UPDATE_JSON_URL")?.toString() ?: "")
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    val bazaarAppUrl = (System.getenv("KARBAN_BAZAAR_APP_URL") ?: findProperty("KARBAN_BAZAAR_APP_URL")?.toString() ?: "")
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+
+    buildConfigField("String", "BAZAAR_RSA_PUBLIC_KEY", "\"$bazaarRsaKey\"")
+    buildConfigField("String", "BAZAAR_PRO_PRODUCT_ID", "\"$bazaarProductId\"")
+    buildConfigField("String", "KARBAN_UPDATE_JSON_URL", "\"$updateJsonUrl\"")
+    buildConfigField("String", "KARBAN_BAZAAR_APP_URL", "\"$bazaarAppUrl\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -117,6 +135,8 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.poolakey)
+  implementation(libs.androidx.biometric)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

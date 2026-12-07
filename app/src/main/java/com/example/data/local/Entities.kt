@@ -5,7 +5,9 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.domain.jalali.JalaliDate
+import com.example.domain.model.AlertSoundOption
 import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.PrayerCalculationMethod
@@ -169,6 +171,57 @@ data class PrayerTimesCacheEntity(
             sunsetMinutes = times.sunsetMinutes,
             maghribMinutes = times.maghribMinutes,
             updatedAt = System.currentTimeMillis()
+        )
+    }
+}
+
+@Entity(tableName = "custom_alarms")
+data class CustomAlarmEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    @ColumnInfo(name = "label")
+    val label: String,
+    @ColumnInfo(name = "minutes_of_day")
+    val minutesOfDay: Int,
+    @ColumnInfo(name = "weekdays_csv")
+    val weekdaysCsv: String,
+    @ColumnInfo(name = "is_enabled")
+    val isEnabled: Boolean,
+    @ColumnInfo(name = "sound_option")
+    val soundOption: String,
+    @ColumnInfo(name = "volume")
+    val volume: Float,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long
+) {
+    fun toDomain(): CustomAlarm {
+        val days = weekdaysCsv.split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 0..6 }
+            .toSet()
+        return CustomAlarm(
+            id = id,
+            label = label,
+            minutesOfDay = minutesOfDay.coerceIn(0, 1439),
+            activeWeekdays = days,
+            isEnabled = isEnabled,
+            sound = runCatching { AlertSoundOption.valueOf(soundOption) }
+                .getOrDefault(AlertSoundOption.SOFT_CHIME),
+            volume = volume.coerceIn(0f, 1f),
+            createdAt = createdAt
+        )
+    }
+
+    companion object {
+        fun fromDomain(alarm: CustomAlarm): CustomAlarmEntity = CustomAlarmEntity(
+            id = alarm.id,
+            label = alarm.label,
+            minutesOfDay = alarm.minutesOfDay.coerceIn(0, 1439),
+            weekdaysCsv = alarm.activeWeekdays.sorted().joinToString(","),
+            isEnabled = alarm.isEnabled,
+            soundOption = alarm.sound.name,
+            volume = alarm.volume.coerceIn(0f, 1f),
+            createdAt = alarm.createdAt
         )
     }
 }

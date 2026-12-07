@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,30 +53,60 @@ import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.AppThemeOption
+import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AudioSettings
+import com.example.domain.model.CustomAlarm
 import com.example.domain.model.OvertimeRule
 import com.example.domain.model.ReminderSettings
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
+import com.example.security.GeneratedPinCredentials
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.PersianTimePickerDialog
+import com.example.ui.components.ProBadgeChip
+import com.example.ui.theme.karbanAppearance
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: WorkSettings,
     today: JalaliDate,
+    isProUnlocked: Boolean,
+    customAlarms: List<CustomAlarm>,
+    canUseBiometric: Boolean,
+    isAmbientPlaying: Boolean,
+    audioErrorMessage: String?,
+    isCheckingUpdate: Boolean,
+    updateStatusMessage: String?,
     hasNotificationPermission: Boolean,
     canScheduleExactAlarms: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
+    onSelectAppTheme: (AppThemeOption) -> Unit,
+    onSelectCornerStyle: (AppearanceCornerStyle) -> Unit,
+    onToggleCompactCards: (Boolean) -> Unit,
     onUpdateAudio: ((AudioSettings) -> AudioSettings) -> Unit,
+    onPickCustomAudio: () -> Unit,
+    onClearCustomAudio: () -> Unit,
+    onPlayPauseAmbient: () -> Unit,
+    onStopAmbient: () -> Unit,
     onUpdateReminders: ((ReminderSettings) -> ReminderSettings) -> Unit,
+    onSaveCustomAlarm: (CustomAlarm) -> Unit,
+    onDeleteCustomAlarm: (Long) -> Unit,
     onPreviewSound: (AlertSoundOption, Float) -> Unit,
+    onSetNewPin: (GeneratedPinCredentials) -> Unit,
+    onToggleLockEnabled: (Boolean) -> Unit,
+    onToggleBiometric: (Boolean) -> Unit,
+    onUpdateLockTimeout: (Int) -> Unit,
+    onOpenProUpgrade: () -> Unit,
+    onCheckForUpdate: () -> Unit,
     onOpenPrayerTimes: () -> Unit,
     onOpenAbout: () -> Unit,
     onReplayIntro: () -> Unit,
     onUpdateDailyRequiredMinutes: (Int) -> Unit,
+    onUpdateExpectedStartMinutes: (Int) -> Unit,
     onToggleWorkingDay: (Int) -> Unit,
     onToggleWeekendDay: (Int) -> Unit,
     onSetUseCustomSchedule: (Boolean) -> Unit,
@@ -86,12 +118,28 @@ fun SettingsScreen(
     onUpdateDateFormat: (JalaliDateFormat) -> Unit,
     onExportJsonBackup: () -> Unit,
     onRequestJsonRestore: () -> Unit,
+    onRequestImportFile: () -> Unit,
     onToggleDemoMode: (Boolean) -> Unit,
     onDeleteAllData: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showDisableDemoConfirm by remember { mutableStateOf(false) }
     var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var showExpectedStartPicker by remember { mutableStateOf(false) }
+
+    val appearance = MaterialTheme.karbanAppearance
+
+    if (showExpectedStartPicker) {
+        PersianTimePickerDialog(
+            title = "ساعت شروع استاندارد شیفت",
+            initialMinutes = settings.expectedStartMinutes,
+            onConfirm = { mins ->
+                onUpdateExpectedStartMinutes(mins)
+                showExpectedStartPicker = false
+            },
+            onDismiss = { showExpectedStartPicker = false }
+        )
+    }
 
     if (showDisableDemoConfirm) {
         ConfirmActionDialog(
@@ -124,7 +172,7 @@ fun SettingsScreen(
             .fillMaxSize()
             .testTag("settings_screen"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (appearance.compactCards) 10.dp else 14.dp)
     ) {
         item {
             Row(
@@ -153,7 +201,18 @@ fun SettingsScreen(
             }
         }
 
-        // Theme Mode Selection
+        // Pro Status & App Update Checker
+        item {
+            UpdateAndProStatusSection(
+                isProUnlocked = isProUnlocked,
+                isCheckingUpdate = isCheckingUpdate,
+                updateStatusMessage = updateStatusMessage,
+                onOpenProUpgrade = onOpenProUpgrade,
+                onCheckForUpdate = onCheckForUpdate
+            )
+        }
+
+        // Theme Mode Selection (Light / Dark / System)
         item {
             ThemeSettingsSection(
                 themeMode = settings.themeMode,
@@ -161,15 +220,37 @@ fun SettingsScreen(
             )
         }
 
-        // Audio & Sound Effects
+        // Pro Themes & Appearance Customization
         item {
-            AudioSettingsSection(
-                audio = settings.audio,
-                onUpdateAudio = onUpdateAudio
+            ProThemeAndAppearanceSection(
+                selectedThemeOption = settings.appThemeOption,
+                cornerStyle = settings.cornerStyle,
+                compactCards = settings.compactCards,
+                isProUnlocked = isProUnlocked,
+                onSelectAppTheme = onSelectAppTheme,
+                onSelectCornerStyle = onSelectCornerStyle,
+                onToggleCompactCards = onToggleCompactCards,
+                onOpenProUpgrade = onOpenProUpgrade
             )
         }
 
-        // Reminders and Notifications
+        // Audio & Sound Effects (with Pro SAF custom storage audio)
+        item {
+            AudioSettingsSection(
+                audio = settings.audio,
+                isProUnlocked = isProUnlocked,
+                isAmbientPlaying = isAmbientPlaying,
+                audioErrorMessage = audioErrorMessage,
+                onUpdateAudio = onUpdateAudio,
+                onPickCustomAudio = onPickCustomAudio,
+                onClearCustomAudio = onClearCustomAudio,
+                onPlayPauseAmbient = onPlayPauseAmbient,
+                onStopAmbient = onStopAmbient,
+                onOpenProUpgrade = onOpenProUpgrade
+            )
+        }
+
+        // Free Arrival/Departure Reminders
         item {
             RemindersSettingsSection(
                 reminders = settings.reminders,
@@ -179,6 +260,34 @@ fun SettingsScreen(
                 onOpenExactAlarmSettings = onOpenExactAlarmSettings,
                 onUpdateReminders = onUpdateReminders,
                 onPreviewSound = onPreviewSound
+            )
+        }
+
+        // Pro Multiple Custom Alarms
+        item {
+            CustomAlarmsProSection(
+                alarms = customAlarms,
+                isProUnlocked = isProUnlocked,
+                hasNotificationPermission = hasNotificationPermission,
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onSaveAlarm = onSaveCustomAlarm,
+                onDeleteAlarm = onDeleteCustomAlarm,
+                onPreviewSound = onPreviewSound,
+                onOpenProUpgrade = onOpenProUpgrade
+            )
+        }
+
+        // Pro App Lock (PIN + Recovery + Biometric)
+        item {
+            AppLockProSection(
+                appLock = settings.appLock,
+                isProUnlocked = isProUnlocked,
+                canUseBiometric = canUseBiometric,
+                onSetNewPin = onSetNewPin,
+                onToggleLockEnabled = onToggleLockEnabled,
+                onToggleBiometric = onToggleBiometric,
+                onUpdateLockTimeout = onUpdateLockTimeout,
+                onOpenProUpgrade = onOpenProUpgrade
             )
         }
 
@@ -192,7 +301,7 @@ fun SettingsScreen(
             )
         }
 
-        // Work Hours & Schedule
+        // Work Hours, Expected Start (Lateness) & Schedule
         item {
             SettingsCard(title = "ساعات موظف و برنامه کاری") {
                 StepperRow(
@@ -202,6 +311,34 @@ fun SettingsScreen(
                     onIncrement = { onUpdateDailyRequiredMinutes(settings.dailyRequiredMinutes + 15) },
                     testTagPrefix = "daily_required"
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ساعت شروع استاندارد شیفت (مبنای تاخیر)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "ورود بعد از این ساعت به عنوان تاخیر محاسبه می‌شود",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showExpectedStartPicker = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("expected_start_time_button")
+                    ) {
+                        Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(PersianFormatters.formatTimeOfDay(settings.expectedStartMinutes))
+                    }
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -398,11 +535,11 @@ fun SettingsScreen(
             }
         }
 
-        // Backup, Restore & Demo Mode
+        // Backup, Restore, Import & Demo Mode
         item {
-            SettingsCard(title = "پشتیبان‌گیری، بازیابی و داده‌ها") {
+            SettingsCard(title = "پشتیبان‌گیری، وارد کردن فایل و داده‌ها") {
                 Text(
-                    text = "تمام اطلاعات به صورت آفلاین در حافظه گوشی نگهداری می‌شوند. می‌توانید نسخه پشتیبان JSON تهیه یا بازیابی کنید.",
+                    text = "تمام اطلاعات به صورت آفلاین در حافظه گوشی نگهداری می‌شوند. می‌توانید نسخه پشتیبان کامل JSON تهیه یا بازیابی کنید.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -412,7 +549,7 @@ fun SettingsScreen(
                 ) {
                     Button(
                         onClick = onExportJsonBackup,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(appearance.buttonCornerDp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -424,11 +561,11 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("پشتیبان JSON")
+                        Text("پشتیبان کامل")
                     }
                     OutlinedButton(
                         onClick = onRequestJsonRestore,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(appearance.buttonCornerDp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -441,6 +578,25 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("بازیابی JSON")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (isProUnlocked) onRequestImportFile() else onOpenProUpgrade()
+                    },
+                    shape = RoundedCornerShape(appearance.buttonCornerDp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_import_file_button")
+                ) {
+                    Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("وارد کردن گزارش یا پشتیبان (CSV / XLS / JSON)")
+                    if (!isProUnlocked) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        ProBadgeChip(label = "Pro")
                     }
                 }
 
@@ -480,7 +636,7 @@ fun SettingsScreen(
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
                     ),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(appearance.buttonCornerDp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -497,9 +653,10 @@ fun SettingsScreen(
             }
         }
 
+        // Bottom Developer Credit & Version Footer (preserved)
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(appearance.cardCornerDp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                 ),
@@ -539,8 +696,9 @@ private fun SettingsCard(
     title: String,
     content: @Composable () -> Unit
 ) {
+    val appearance = MaterialTheme.karbanAppearance
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(appearance.cardCornerDp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier.fillMaxWidth()
@@ -548,7 +706,7 @@ private fun SettingsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(appearance.cardPaddingDp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(

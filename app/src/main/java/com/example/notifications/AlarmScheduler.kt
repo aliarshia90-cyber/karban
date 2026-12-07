@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.example.domain.jalali.JalaliDate
+import com.example.domain.model.CustomAlarm
 import com.example.domain.model.PrayerKey
 import com.example.domain.model.PrayerSettings
 import com.example.domain.model.ReminderSettings
@@ -19,9 +20,11 @@ object AlarmScheduler {
     const val KIND_ARRIVAL = "arrival"
     const val KIND_DEPARTURE = "departure"
     const val EXTRA_PRAYER_KEY = "extra_prayer_key"
+    const val EXTRA_CUSTOM_ALARM_ID = "extra_custom_alarm_id"
 
     private const val REQ_ARRIVAL = 1001
     private const val REQ_DEPARTURE = 1002
+    private const val REQ_CUSTOM_ALARM_BASE = 3000
 
     fun canScheduleExactAlarms(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -60,6 +63,34 @@ object AlarmScheduler {
                 scheduleExactOrInexact(context, am, triggerMillis, pi)
             }
         }
+    }
+
+    fun syncCustomAlarms(
+        context: Context,
+        alarms: List<CustomAlarm>,
+        isProUnlocked: Boolean
+    ) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        alarms.forEach { alarm ->
+            if (alarm.id > 0L) {
+                cancelCustomAlarm(context, am, alarm.id)
+                if (isProUnlocked && alarm.isEnabled && alarm.activeWeekdays.isNotEmpty()) {
+                    nextWeeklyOccurrenceMillis(
+                        minutesOfDay = alarm.minutesOfDay,
+                        activePersianWeekdays = alarm.activeWeekdays
+                    )?.let { triggerMillis ->
+                        val pi = customAlarmPendingIntent(context, alarm.id)
+                        scheduleExactOrInexact(context, am, triggerMillis, pi)
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelCustomAlarmById(context: Context, alarmId: Long) {
+        if (alarmId <= 0L) return
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        cancelCustomAlarm(context, am, alarmId)
     }
 
     fun syncPrayerAlarms(context: Context, settings: PrayerSettings) {
@@ -129,6 +160,11 @@ object AlarmScheduler {
         am.cancel(pi)
     }
 
+    private fun cancelCustomAlarm(context: Context, am: AlarmManager, alarmId: Long) {
+        val pi = customAlarmPendingIntent(context, alarmId)
+        am.cancel(pi)
+    }
+
     private fun cancelPrayer(context: Context, am: AlarmManager, key: PrayerKey) {
         val pi = prayerPendingIntent(context, key)
         am.cancel(pi)
@@ -138,6 +174,20 @@ object AlarmScheduler {
         val intent = Intent(context, AttendanceAlarmReceiver::class.java).apply {
             action = "com.example.karban.REMINDER_$kind"
             putExtra(EXTRA_REMINDER_KIND, kind)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun customAlarmPendingIntent(context: Context, alarmId: Long): PendingIntent {
+        val reqCode = REQ_CUSTOM_ALARM_BASE + (alarmId % 500_000L).toInt()
+        val intent = Intent(context, CustomAlarmReceiver::class.java).apply {
+            action = "com.example.karban.CUSTOM_ALARM_$alarmId"
+            putExtra(EXTRA_CUSTOM_ALARM_ID, alarmId)
         }
         return PendingIntent.getBroadcast(
             context,

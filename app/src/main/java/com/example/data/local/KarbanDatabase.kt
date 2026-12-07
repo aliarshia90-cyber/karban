@@ -11,9 +11,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         AttendanceRecordEntity::class,
         CustomHolidayEntity::class,
-        PrayerTimesCacheEntity::class
+        PrayerTimesCacheEntity::class,
+        CustomAlarmEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class KarbanDatabase : RoomDatabase() {
@@ -46,6 +47,25 @@ abstract class KarbanDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_alarms` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `minutes_of_day` INTEGER NOT NULL,
+                        `weekdays_csv` TEXT NOT NULL,
+                        `is_enabled` INTEGER NOT NULL,
+                        `sound_option` TEXT NOT NULL,
+                        `volume` REAL NOT NULL,
+                        `created_at` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): KarbanDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -53,7 +73,7 @@ abstract class KarbanDatabase : RoomDatabase() {
                     KarbanDatabase::class.java,
                     "karban_attendance.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

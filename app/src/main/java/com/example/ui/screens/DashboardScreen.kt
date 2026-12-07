@@ -20,7 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.BeachAccess
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckCircleOutline
@@ -31,11 +33,13 @@ import androidx.compose.material.icons.outlined.Mosque
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -55,6 +59,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.IranianHolidaysCatalog
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
@@ -62,22 +67,18 @@ import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.PrayerKey
 import com.example.ui.DashboardUiState
 import com.example.ui.components.AttendanceRecordCard
+import com.example.ui.components.ChartBarEntry
 import com.example.ui.components.ConfirmActionDialog
-import com.example.ui.theme.Navy800
-import com.example.ui.theme.Navy900
-import com.example.ui.theme.Navy950
-import com.example.ui.theme.StatusAbsence
-import com.example.ui.theme.StatusLeave
-import com.example.ui.theme.StatusOvertime
-import com.example.ui.theme.StatusShortage
-import com.example.ui.theme.StatusWork
-import com.example.ui.theme.Turquoise400
-import com.example.ui.theme.Turquoise500
-import com.example.ui.theme.Turquoise600
+import com.example.ui.components.ProBadgeChip
+import com.example.ui.components.ProFeatureLockedCard
+import com.example.ui.components.WorkTrendBarChart
+import com.example.ui.theme.karbanAppearance
+import com.example.ui.theme.karbanColors
 
 @Composable
 fun DashboardScreen(
     uiState: DashboardUiState,
+    isProUnlocked: Boolean,
     onQuickAddAttendance: (JalaliDate) -> Unit,
     onQuickAddLeave: (JalaliDate) -> Unit,
     onEditRecord: (AttendanceRecord) -> Unit,
@@ -85,6 +86,8 @@ fun DashboardScreen(
     onEnableDemoMode: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenPrayerTimes: () -> Unit,
+    onOpenReports: () -> Unit,
+    onOpenProUpgrade: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var pendingDeleteRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
@@ -101,10 +104,20 @@ fun DashboardScreen(
         )
     }
 
+    val colors = MaterialTheme.karbanColors
+    val appearance = MaterialTheme.karbanAppearance
     val summary = uiState.currentMonthSummary
     val monthTitle = "${JalaliDate.MONTH_NAMES[uiState.today.month - 1]} ${PersianFormatters.toPersianDigits(uiState.today.year)}"
     val todayHolidayInfo = remember(uiState.today) {
         IranianHolidaysCatalog.evaluateDay(uiState.today, customHolidayTitle = null)
+    }
+    val weeklyBreakdown = remember(summary.records, uiState.today, uiState.settings) {
+        WorkCalculator.summarizeWeeklyForMonth(
+            year = uiState.today.year,
+            month = uiState.today.month,
+            records = summary.records,
+            settings = uiState.settings
+        )
     }
 
     LazyColumn(
@@ -112,17 +125,21 @@ fun DashboardScreen(
             .fillMaxSize()
             .testTag("dashboard_screen"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(if (appearance.compactCards) 12.dp else 16.dp)
     ) {
-        // Hero Navy-Turquoise Card
+        // Hero Card (Theme-adaptive gradient)
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(appearance.cardCornerDp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Navy950, Navy900, Navy800, Turquoise600)
+                            colors = listOf(
+                                colors.heroGradientStart,
+                                colors.heroGradientMid,
+                                colors.heroGradientEnd
+                            )
                         )
                     )
                     .padding(20.dp)
@@ -134,12 +151,20 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text(
-                                text = "کاربان",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "کاربان",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                if (isProUnlocked) {
+                                    ProBadgeChip(label = "حرفه‌ای")
+                                }
+                            }
                             Text(
                                 text = "مدیریت شخصی حضور و ساعات کاری",
                                 style = MaterialTheme.typography.bodySmall,
@@ -148,7 +173,7 @@ fun DashboardScreen(
                         }
                         if (uiState.settings.isDemoModeEnabled) {
                             Surface(
-                                color = Turquoise500.copy(alpha = 0.28f),
+                                color = Color.White.copy(alpha = 0.22f),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text(
@@ -158,6 +183,34 @@ fun DashboardScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
+                            }
+                        } else if (!isProUnlocked) {
+                            Surface(
+                                color = colors.proGoldContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onOpenProUpgrade)
+                                    .testTag("hero_pro_upgrade_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.WorkspacePremium,
+                                        contentDescription = null,
+                                        tint = colors.proGold,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "نسخه حرفه‌ای",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.proGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -183,7 +236,7 @@ fun DashboardScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.CalendarToday,
                                         contentDescription = "تاریخ امروز",
-                                        tint = Turquoise400,
+                                        tint = Color.White.copy(alpha = 0.9f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Column {
@@ -212,7 +265,7 @@ fun DashboardScreen(
                                 Text(
                                     text = todayHolidayInfo.occasions.joinToString(" • ") { it.title },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Turquoise400
+                                    color = Color.White.copy(alpha = 0.9f)
                                 )
                             }
                         }
@@ -225,10 +278,10 @@ fun DashboardScreen(
                         Button(
                             onClick = { onQuickAddAttendance(uiState.today) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Turquoise500,
-                                contentColor = Navy950
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
                             ),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(appearance.buttonCornerDp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -254,7 +307,7 @@ fun DashboardScreen(
                                 1.dp,
                                 Color.White.copy(alpha = 0.45f)
                             ),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(appearance.buttonCornerDp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -271,21 +324,40 @@ fun DashboardScreen(
             }
         }
 
+        // Pro Analytical Dashboard Card or Locked Teaser
+        item {
+            if (isProUnlocked) {
+                ProDashboardAnalyticsCard(
+                    summary = summary,
+                    weeklyBreakdown = weeklyBreakdown,
+                    dailyRequiredMinutes = uiState.settings.dailyRequiredMinutes,
+                    onOpenReports = onOpenReports
+                )
+            } else {
+                ProFeatureLockedCard(
+                    title = "داشبورد تحلیلی و آمار هفتگی",
+                    description = "مشاهده روند هفتگی، شاخص بهره‌وری و تحلیل جامع حضور با ارتقا به نسخه حرفه‌ای",
+                    onUpgradeClick = onOpenProUpgrade,
+                    modifier = Modifier.testTag("dashboard_pro_locked_card")
+                )
+            }
+        }
+
         // Today's Prayer Times Compact Card
         uiState.todayPrayerTimes?.let { prayer ->
             item {
                 Card(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(appearance.cardCornerDp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(appearance.cardCornerDp))
                         .clickable(onClick = onOpenPrayerTimes)
                         .testTag("dashboard_prayer_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(appearance.cardPaddingDp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -378,7 +450,7 @@ fun DashboardScreen(
             }
         }
 
-        // Responsive KPI Grid
+        // Responsive KPI Grid (includes Free Lateness metric)
         item {
             val kpis = listOf(
                 KpiItem(
@@ -386,42 +458,49 @@ fun DashboardScreen(
                     value = PersianFormatters.formatDurationCompact(summary.totalWorkMinutes),
                     subtitle = PersianFormatters.formatDurationWords(summary.totalWorkMinutes),
                     icon = Icons.Outlined.Schedule,
-                    accent = StatusWork
+                    accent = colors.chartWork
                 ),
                 KpiItem(
                     title = "اضافه‌کاری",
                     value = PersianFormatters.formatDurationCompact(summary.totalOvertimeMinutes),
                     subtitle = PersianFormatters.formatDurationWords(summary.totalOvertimeMinutes),
                     icon = Icons.Outlined.TrendingUp,
-                    accent = StatusOvertime
+                    accent = colors.chartOvertime
                 ),
                 KpiItem(
                     title = "کسری کار",
                     value = PersianFormatters.formatDurationCompact(summary.totalShortageMinutes),
                     subtitle = PersianFormatters.formatDurationWords(summary.totalShortageMinutes),
                     icon = Icons.Outlined.HourglassBottom,
-                    accent = StatusShortage
+                    accent = colors.chartShortage
+                ),
+                KpiItem(
+                    title = "تاخیر ورود",
+                    value = PersianFormatters.formatDurationCompact(summary.totalLatenessMinutes),
+                    subtitle = "شروع استاندارد ${PersianFormatters.formatTimeOfDay(uiState.settings.expectedStartMinutes)}",
+                    icon = Icons.Outlined.AccessTime,
+                    accent = colors.chartLateness
                 ),
                 KpiItem(
                     title = "روزهای غیبت",
                     value = "${PersianFormatters.toPersianDigits(summary.totalAbsenceDays)} روز",
                     subtitle = "${PersianFormatters.toPersianDigits(summary.authorizedAbsenceDays)} موجه • ${PersianFormatters.toPersianDigits(summary.unauthorizedAbsenceDays)} غیرموجه",
                     icon = Icons.Outlined.EventBusy,
-                    accent = StatusAbsence
+                    accent = colors.chartAbsence
                 ),
                 KpiItem(
                     title = "مانده مرخصی سالانه",
                     value = "${PersianFormatters.formatDecimalDays(uiState.remainingAnnualLeaveDays)} روز",
                     subtitle = "از سقف ${PersianFormatters.toPersianDigits(uiState.settings.annualLeaveQuotaDays)} روز",
                     icon = Icons.Outlined.BeachAccess,
-                    accent = StatusLeave
+                    accent = colors.chartLeave
                 ),
                 KpiItem(
                     title = "حضور و ماموریت",
                     value = "${PersianFormatters.toPersianDigits(summary.attendanceDays)} روز",
                     subtitle = "ماموریت: ${PersianFormatters.toPersianDigits(summary.businessTripDays)} روز",
                     icon = Icons.Outlined.EventAvailable,
-                    accent = Navy800
+                    accent = colors.chartMission
                 )
             )
 
@@ -453,7 +532,7 @@ fun DashboardScreen(
         if (uiState.totalRecordCount == 0) {
             item {
                 Card(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(appearance.cardCornerDp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     ),
@@ -496,12 +575,14 @@ fun DashboardScreen(
                         ) {
                             Button(
                                 onClick = { onQuickAddAttendance(uiState.today) },
+                                shape = RoundedCornerShape(appearance.buttonCornerDp),
                                 modifier = Modifier.testTag("empty_add_first_button")
                             ) {
                                 Text("ثبت اولین تردد")
                             }
                             OutlinedButton(
                                 onClick = onEnableDemoMode,
+                                shape = RoundedCornerShape(appearance.buttonCornerDp),
                                 modifier = Modifier.testTag("enable_demo_mode_button")
                             ) {
                                 Icon(
@@ -531,7 +612,7 @@ fun DashboardScreen(
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(appearance.cardCornerDp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -558,6 +639,118 @@ fun DashboardScreen(
     }
 }
 
+@Composable
+private fun ProDashboardAnalyticsCard(
+    summary: com.example.domain.model.MonthlyReportSummary,
+    weeklyBreakdown: List<com.example.domain.model.PeriodStatsSummary>,
+    dailyRequiredMinutes: Int,
+    onOpenReports: () -> Unit
+) {
+    val colors = MaterialTheme.karbanColors
+    val appearance = MaterialTheme.karbanAppearance
+    val avgDailyMins = if (summary.attendanceDays > 0) summary.totalWorkMinutes / summary.attendanceDays else 0
+    val targetRatio = if (dailyRequiredMinutes > 0) {
+        (avgDailyMins.toFloat() / dailyRequiredMinutes).coerceIn(0f, 1.3f)
+    } else 0f
+
+    Card(
+        shape = RoundedCornerShape(appearance.cardCornerDp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pro_dashboard_analytics_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(appearance.cardPaddingDp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Analytics,
+                        contentDescription = null,
+                        tint = colors.chartOvertime
+                    )
+                    Text(
+                        text = "داشبورد تحلیلی حرفه‌ای",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    ProBadgeChip(label = "Pro")
+                }
+                TextButton(onClick = onOpenReports) {
+                    Text("گزارش کامل")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "میانگین کارکرد روزانه",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = PersianFormatters.formatDurationWords(avgDailyMins),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.chartWork
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "تحقق ساعت موظف",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${PersianFormatters.toPersianDigits((targetRatio * 100).toInt())}٪",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.chartOvertime
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { targetRatio.coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = colors.chartWork,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+
+            val entries = weeklyBreakdown.mapIndexed { idx, week ->
+                ChartBarEntry(
+                    label = "هفته ${idx + 1}",
+                    primaryMinutes = week.totalWorkMinutes,
+                    secondaryMinutes = week.totalOvertimeMinutes
+                )
+            }
+            WorkTrendBarChart(
+                entries = entries,
+                primaryColor = colors.chartWork,
+                secondaryColor = colors.chartOvertime,
+                primaryLegend = "کارکرد هفتگی",
+                secondaryLegend = "اضافه‌کاری"
+            )
+        }
+    }
+}
+
 private data class KpiItem(
     val title: String,
     val value: String,
@@ -571,17 +764,18 @@ private fun DashboardKpiCard(
     item: KpiItem,
     modifier: Modifier = Modifier
 ) {
+    val appearance = MaterialTheme.karbanAppearance
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(appearance.cardCornerDp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(appearance.cardPaddingDp),
+            verticalArrangement = Arrangement.spacedBy(if (appearance.compactCards) 5.dp else 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
