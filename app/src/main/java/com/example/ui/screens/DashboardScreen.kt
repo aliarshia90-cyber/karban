@@ -541,7 +541,6 @@ fun DashboardScreen(
                     },
                     isExpanded = CardCollapseIds.DASHBOARD_PRAYER_TIMES !in collapsedCards,
                     onToggle = { onToggleCardCollapsed(CardCollapseIds.DASHBOARD_PRAYER_TIMES) },
-                    modifier = Modifier.testTag("dashboard_prayer_card"),
                 ) {
                     Row(
                         modifier = Modifier

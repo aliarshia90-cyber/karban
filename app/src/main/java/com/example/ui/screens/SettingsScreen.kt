@@ -211,8 +211,8 @@ fun SettingsScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 760.dp),
+                        .widthIn(max = 760.dp)
+                        .fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
@@ -810,8 +810,8 @@ private fun SettingsCategoryHub(
 
     LazyColumn(
         modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = 760.dp),
+            .widthIn(max = 760.dp)
+            .fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,

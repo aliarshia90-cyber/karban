@@ -49,13 +49,21 @@ jobs:
       - name: Run unit tests and build Debug APK
         run: ./gradlew --no-daemon clean testDebugUnitTest assembleDebug
 
-      - name: Verify Debug APK exists
+      - name: Verify Debug APK and manifest metadata
         run: |
           if [ ! -f app/build/outputs/apk/debug/app-debug.apk ]; then
             echo "ERROR: Expected APK not found at app/build/outputs/apk/debug/app-debug.apk" >&2
             exit 1
           fi
           ls -lh app/build/outputs/apk/debug/app-debug.apk
+          AAPT2_BIN=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
+          if [ -n "$AAPT2_BIN" ]; then
+            BADGING=$("$AAPT2_BIN" dump badging app/build/outputs/apk/debug/app-debug.apk)
+            echo "$BADGING" | head -n 3
+            echo "$BADGING" | grep -q "package: name='com.aistudio.karban.hrxmpq'"
+            echo "$BADGING" | grep -q "versionCode='4'"
+            echo "$BADGING" | grep -q "versionName='1.2.0'"
+          fi
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4

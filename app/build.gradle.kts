@@ -13,8 +13,8 @@ android {
         applicationId = "com.aistudio.karban.hrxmpq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.2.0"
 
         val playProProductId = (project.findProperty("KARBAN_PLAY_PRO_PRODUCT_ID") as? String)
             ?.trim()
@@ -84,4 +84,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core.ktx)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
