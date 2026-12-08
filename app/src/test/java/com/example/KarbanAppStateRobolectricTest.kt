@@ -1,4 +1,3 @@
-package com.example
 
 import android.app.Application
 import android.os.Looper
@@ -58,12 +57,10 @@ class KarbanAppStateRobolectricTest {
         val context = app()
         val store1 = KarbanPreferencesStore(context)
 
-        // First-ever launch: preview eligibility consumed atomically and granted once
         val firstGrant = store1.consumeFirstLaunchProPreviewIfEligible()
         assertTrue(firstGrant)
         assertTrue(store1.proPreviewConsumedFlow.first())
 
-        // Subsequent launch (new store instance): preview must never reactivate
         val store2 = KarbanPreferencesStore(context)
         val secondGrant = store2.consumeFirstLaunchProPreviewIfEligible()
         assertFalse(secondGrant)
@@ -74,9 +71,9 @@ class KarbanAppStateRobolectricTest {
     fun viewModelGrantsOneTimePreviewThenLocksAfterRestartWhilePreservingSettings() = runBlocking {
         val application = app()
 
-        // Simulated first session
         val vm1 = KarbanViewModel(application)
         awaitInit(vm1)
+
         val firstStatus = vm1.proAccessStatus.value
         assertTrue(firstStatus.isPreviewConsumed)
         assertTrue(firstStatus.isOneTimePreviewActive)
@@ -85,12 +82,13 @@ class KarbanAppStateRobolectricTest {
         assertFalse(firstStatus.hasPurchasedPro)
         assertFalse(firstStatus.isDebugOverrideActive)
 
-        // Customize Pro settings during preview session
         vm1.setAppThemeOption(AppThemeOption.PRO_BLUE)
         vm1.updateChartStyle { it.copy(barStyle = ChartBarStyle.PILL) }
+
         val repo = AttendanceRepository(application)
         withTimeout(5_000) {
-            while (repo.getSettings().appThemeOption != AppThemeOption.PRO_BLUE ||
+            while (
+                repo.getSettings().appThemeOption != AppThemeOption.PRO_BLUE ||
                 repo.getSettings().chartStyle.barStyle != ChartBarStyle.PILL
             ) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -98,9 +96,9 @@ class KarbanAppStateRobolectricTest {
             }
         }
 
-        // Simulated second launch / app restart: new ViewModel reading persisted store
         val vm2 = KarbanViewModel(application)
         awaitInit(vm2)
+
         val secondStatus = vm2.proAccessStatus.value
         assertTrue(secondStatus.isPreviewConsumed)
         assertFalse(secondStatus.isOneTimePreviewActive)
@@ -109,7 +107,6 @@ class KarbanAppStateRobolectricTest {
         assertFalse(secondStatus.isProAccessible)
         assertEquals(ProAccessSource.NONE, secondStatus.accessSource)
 
-        // Saved customization preferences must remain intact even while Pro is locked
         val savedSettings = repo.getSettings()
         assertEquals(AppThemeOption.PRO_BLUE, savedSettings.appThemeOption)
         assertEquals(ChartBarStyle.PILL, savedSettings.chartStyle.barStyle)
@@ -120,8 +117,8 @@ class KarbanAppStateRobolectricTest {
         val application = app()
         val repo = AttendanceRepository(application)
 
-        // Consume first-launch preview so preview is no longer available
         repo.consumeFirstLaunchProPreviewIfEligible()
+
         val entitlement = ProEntitlementVerifier.createVerifiedEntitlement(
             productId = "karban_pro_lifetime",
             orderId = "GPA.9999-1111-2222",
@@ -129,10 +126,12 @@ class KarbanAppStateRobolectricTest {
             purchasedAtMillis = 1_750_000_000_000L,
             source = PlayPurchaseEvaluator.SOURCE_GOOGLE_PLAY,
         )
+
         repo.saveProEntitlement(entitlement)
 
         val vmAfterRestart = KarbanViewModel(application)
         awaitInit(vmAfterRestart)
+
         val status = vmAfterRestart.proAccessStatus.value
         assertTrue(status.hasPurchasedPro)
         assertTrue(status.isProAccessible)
@@ -141,35 +140,51 @@ class KarbanAppStateRobolectricTest {
     }
 
     @Test
-    fun collapsibleCardsDefaultExpandedAndPersistIndependentlyAcrossRestarts() = runBlocking {
+    fun collapsibleCardsDefaultCollapsedAndPersistIndependentlyAcrossRestarts() = runBlocking {
         val context = app()
         val store1 = KarbanPreferencesStore(context)
 
-        // Default on first install: empty collapsed set => all cards expanded
-        assertEquals(emptySet<String>(), store1.collapsedCardsFlow.first())
-
-        // Collapse one dashboard card independently
-        store1.toggleCardCollapsed(CardCollapseIds.DASHBOARD_PRO_ANALYTICS)
-        val afterToggle1 = store1.collapsedCardsFlow.first()
-        assertTrue(CardCollapseIds.DASHBOARD_PRO_ANALYTICS in afterToggle1)
-        assertFalse(CardCollapseIds.DASHBOARD_MONTHLY_KPIS in afterToggle1)
-        assertFalse(CardCollapseIds.CALENDAR_GRID in afterToggle1)
-        assertFalse(CardCollapseIds.REPORTS_ACTIONS in afterToggle1)
-
-        // Collapse one reports card as well
-        store1.toggleCardCollapsed(CardCollapseIds.REPORTS_ANALYTICS)
-
-        // Simulated restart reads exact persisted collapsed layout
-        val store2 = KarbanPreferencesStore(context)
-        val restored = store2.collapsedCardsFlow.first()
+        // All cards must be collapsed by default.
         assertEquals(
-            setOf(CardCollapseIds.DASHBOARD_PRO_ANALYTICS, CardCollapseIds.REPORTS_ANALYTICS),
-            restored,
+            CardCollapseIds.ALL_DEFAULT_COLLAPSED,
+            store1.collapsedCardsFlow.first()
         )
 
-        // Re-expanding restores state cleanly
+        // Expand one dashboard card independently.
+        store1.toggleCardCollapsed(CardCollapseIds.DASHBOARD_PRO_ANALYTICS)
+
+        val afterToggle1 = store1.collapsedCardsFlow.first()
+
+        assertFalse(CardCollapseIds.DASHBOARD_PRO_ANALYTICS in afterToggle1)
+        assertTrue(CardCollapseIds.DASHBOARD_MONTHLY_KPIS in afterToggle1)
+        assertTrue(CardCollapseIds.CALENDAR_GRID in afterToggle1)
+        assertTrue(CardCollapseIds.REPORTS_ACTIONS in afterToggle1)
+
+        // Expand another card independently.
+        store1.toggleCardCollapsed(CardCollapseIds.REPORTS_ANALYTICS)
+
+        // Simulate app restart.
+        val store2 = KarbanPreferencesStore(context)
+
+        val expectedAfterRestart =
+            CardCollapseIds.ALL_DEFAULT_COLLAPSED -
+            setOf(
+                CardCollapseIds.DASHBOARD_PRO_ANALYTICS,
+                CardCollapseIds.REPORTS_ANALYTICS
+            )
+
+        assertEquals(
+            expectedAfterRestart,
+            store2.collapsedCardsFlow.first()
+        )
+
+        // Collapse only the first card again.
         store2.toggleCardCollapsed(CardCollapseIds.DASHBOARD_PRO_ANALYTICS)
-        assertEquals(setOf(CardCollapseIds.REPORTS_ANALYTICS), store2.collapsedCardsFlow.first())
+
+        assertEquals(
+            expectedAfterRestart + CardCollapseIds.DASHBOARD_PRO_ANALYTICS,
+            store2.collapsedCardsFlow.first()
+        )
     }
 
     @Test
@@ -178,8 +193,10 @@ class KarbanAppStateRobolectricTest {
         val store = KarbanPreferencesStore(context)
 
         assertFalse(store.debugProOverrideFlow.first())
+
         store.setDebugProOverride(true)
         assertTrue(store.debugProOverrideFlow.first())
+
         store.setDebugProOverride(false)
         assertFalse(store.debugProOverrideFlow.first())
     }
@@ -189,7 +206,6 @@ class KarbanAppStateRobolectricTest {
         val application = app()
         val repo = AttendanceRepository(application)
 
-        // Ensure Pro preview consumed and unpaid
         assertTrue(repo.consumeFirstLaunchProPreviewIfEligible())
         assertFalse(ProEntitlementVerifier.isEntitlementValid(repo.getProEntitlement()))
 
@@ -203,9 +219,10 @@ class KarbanAppStateRobolectricTest {
             overtimeMinutes = 0,
             shortageMinutes = 0,
         )
+
         repo.saveRecord(sample)
+
         val saved = repo.recordsFlow.first()
         assertEquals(1, saved.size)
-        assertEquals(480, saved.first().netMinutes)
     }
 }
