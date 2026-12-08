@@ -359,15 +359,13 @@ fun KarbanTheme(
             (if (systemOrUserDark) KarbanDarkColorScheme else KarbanLightColorScheme) to systemOrUserDark
         }
         AppThemeOption.PRO_BLUE -> {
-            val useDark = themeMode == ThemeMode.DARK
-            (if (useDark) ProBlueDarkScheme else ProBlueLightScheme) to useDark
+            (if (systemOrUserDark) ProBlueDarkScheme else ProBlueLightScheme) to systemOrUserDark
         }
         AppThemeOption.PRO_MODERN_DARK -> {
             ProModernDarkScheme to true
         }
         AppThemeOption.PRO_ELEGANT_PURPLE -> {
-            val useDark = themeMode == ThemeMode.DARK
-            (if (useDark) ProPurpleDarkScheme else ProPurpleLightScheme) to useDark
+            (if (systemOrUserDark) ProPurpleDarkScheme else ProPurpleLightScheme) to systemOrUserDark
         }
     }
 

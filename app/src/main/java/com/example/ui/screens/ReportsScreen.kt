@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.UploadFile
@@ -212,49 +213,70 @@ fun ReportsScreen(
                         Text("خروجی گزارش ماهانه (CSV)")
                     }
 
-                    // Pro Export & Import Row
-                    if (isProUnlocked) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Pro Export & Import Row (visible to Free users with lock prompt; functional for Pro)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onExportPdf(summary, periodTitle) },
+                            shape = RoundedCornerShape(appearance.buttonCornerDp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("export_pdf_button")
                         ) {
-                            OutlinedButton(
-                                onClick = { onExportPdf(summary, periodTitle) },
-                                shape = RoundedCornerShape(appearance.buttonCornerDp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                                    .testTag("export_pdf_button")
-                            ) {
-                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("PDF", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { onExportExcel(summary, periodTitle) },
-                                shape = RoundedCornerShape(appearance.buttonCornerDp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                                    .testTag("export_excel_button")
-                            ) {
-                                Icon(Icons.Outlined.TableChart, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("اکسل", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = onRequestImportFile,
-                                shape = RoundedCornerShape(appearance.buttonCornerDp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                                    .testTag("import_report_button")
-                            ) {
-                                Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("وارد کردن", maxLines = 1)
-                            }
+                            Icon(
+                                imageVector = if (isProUnlocked) Icons.Outlined.PictureAsPdf else Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = if (isProUnlocked) MaterialTheme.colorScheme.primary else colors.proGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("PDF", maxLines = 1)
                         }
+                        OutlinedButton(
+                            onClick = { onExportExcel(summary, periodTitle) },
+                            shape = RoundedCornerShape(appearance.buttonCornerDp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("export_excel_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isProUnlocked) Icons.Outlined.TableChart else Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = if (isProUnlocked) MaterialTheme.colorScheme.primary else colors.proGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("اکسل", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onRequestImportFile,
+                            shape = RoundedCornerShape(appearance.buttonCornerDp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("import_report_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isProUnlocked) Icons.Outlined.UploadFile else Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = if (isProUnlocked) MaterialTheme.colorScheme.primary else colors.proGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("وارد کردن", maxLines = 1)
+                        }
+                    }
+
+                    if (!isProUnlocked) {
+                        Text(
+                            text = "خروجی PDF فارسی، فایل اکسل و وارد کردن گزارش‌ها با فعال‌سازی نسخه حرفه‌ای باز می‌شوند.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.proGold
+                        )
                     }
                 }
             }
@@ -262,44 +284,56 @@ fun ReportsScreen(
 
         // Pro Segmented Daily / Weekly / Monthly Selector & Charts
         item {
-            if (isProUnlocked) {
-                Card(
-                    shape = RoundedCornerShape(appearance.cardCornerDp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            Card(
+                shape = RoundedCornerShape(appearance.cardCornerDp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(appearance.cardPaddingDp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(appearance.cardPaddingDp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "آمار و نمودار تحلیلی",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            ProBadgeChip(label = "Pro")
-                        }
+                        Text(
+                            text = "آمار و نمودار تحلیلی (هفتگی و ماهانه)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        ProBadgeChip(label = if (isProUnlocked) "فعال" else "Pro")
+                    }
 
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            ReportPeriodView.entries.forEachIndexed { idx, pv ->
-                                SegmentedButton(
-                                    selected = periodView == pv,
-                                    onClick = { periodView = pv },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = idx,
-                                        count = ReportPeriodView.entries.size
-                                    ),
-                                    modifier = Modifier.testTag("report_period_${pv.name}")
-                                ) {
-                                    Text(pv.label)
-                                }
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ReportPeriodView.entries.forEachIndexed { idx, pv ->
+                            SegmentedButton(
+                                selected = periodView == pv,
+                                onClick = { periodView = pv },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = idx,
+                                    count = ReportPeriodView.entries.size
+                                ),
+                                modifier = Modifier.testTag("report_period_${pv.name}")
+                            ) {
+                                Text(pv.label)
                             }
                         }
+                    }
 
+                    if (!isProUnlocked) {
+                        val previewTitle = when (periodView) {
+                            ReportPeriodView.MONTHLY -> "نمودار مقایسه‌ای کارکرد، اضافه‌کاری، کسری و تاخیر ماهانه"
+                            ReportPeriodView.WEEKLY -> "نمودار و تفکیک هفتگی حضور، کارکرد و اضافه‌کاری"
+                            ReportPeriodView.DAILY -> "نمودار روند روزانه ساعات کاری در طول ماه"
+                        }
+                        ProFeatureLockedCard(
+                            title = previewTitle,
+                            description = "برای مشاهده نمودارهای هفتگی و ماهانه، خروجی PDF فارسی، اکسل و بازیابی فایل‌ها به نسخه حرفه‌ای ارتقا دهید.",
+                            onUpgradeClick = onOpenProUpgrade,
+                            modifier = Modifier.testTag("reports_pro_locked_card")
+                        )
+                    } else {
                         when (periodView) {
                             ReportPeriodView.DAILY -> {
                                 val entries = dailyTrend.map { pt ->
@@ -395,13 +429,6 @@ fun ReportsScreen(
                         }
                     }
                 }
-            } else {
-                ProFeatureLockedCard(
-                    title = "گزارش پیشرفته، PDF، اکسل و وارد کردن فایل",
-                    description = "آمار روزانه/هفتگی/ماهانه، نمودارهای تحلیلی، خروجی PDF فارسی، اکسل و بازیابی فایل‌ها",
-                    onUpgradeClick = onOpenProUpgrade,
-                    modifier = Modifier.testTag("reports_pro_locked_card")
-                )
             }
         }
 

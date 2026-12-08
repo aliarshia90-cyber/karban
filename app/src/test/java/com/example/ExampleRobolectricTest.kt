@@ -5,6 +5,14 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Build
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.export.BackupAndExportManager
@@ -35,6 +43,12 @@ import com.example.domain.model.WorkSettings
 import com.example.domain.pro.ProEntitlementVerifier
 import com.example.notifications.AlarmScheduler
 import com.example.notifications.NotificationHelper
+import com.example.ui.DashboardUiState
+import com.example.ui.ReportsUiState
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.KarbanTheme
 import com.example.update.UpdateChecker
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.flow.first
@@ -46,15 +60,18 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w412dp-h915dp")
 class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private lateinit var db: KarbanDatabase
 
@@ -81,8 +98,8 @@ class ExampleRobolectricTest {
     @Test
     fun `build config preserves applicationId and sets expected version`() {
         assertEquals("com.aistudio.karban.hrxmpq", BuildConfig.APPLICATION_ID)
-        assertEquals(2, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.1", BuildConfig.VERSION_NAME)
+        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -459,5 +476,292 @@ class ExampleRobolectricTest {
         assertEquals(ImportSourceKind.EXCEL_XML_REPORT, xmlPreview.kind)
         assertEquals(1, xmlPreview.records.size)
         assertEquals("گزارش تست", xmlPreview.records.first().notes)
+    }
+
+    @Test
+    fun `dashboard free user sees pro upgrade triggers and routes to upgrade`() {
+        var upgradeClicks = 0
+        val settings = WorkSettings()
+        val today = JalaliDate(1405, 9, 16)
+        val summary = WorkCalculator.summarizeMonth(1405, 9, emptyList(), settings)
+
+        composeRule.setContent {
+            KarbanTheme(isProUnlocked = false) {
+                DashboardScreen(
+                    uiState = DashboardUiState(today = today, currentMonthSummary = summary, settings = settings),
+                    isProUnlocked = false,
+                    onQuickAddAttendance = {},
+                    onQuickAddLeave = {},
+                    onEditRecord = {},
+                    onDeleteRecord = {},
+                    onEnableDemoMode = {},
+                    onOpenCalendar = {},
+                    onOpenPrayerTimes = {},
+                    onOpenReports = {},
+                    onOpenProUpgrade = { upgradeClicks++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("hero_pro_upgrade_chip").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("dashboard_pro_locked_card").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(2, upgradeClicks)
+    }
+
+    @Test
+    fun `settings screen shows pro themes, personalization options, and app lock for free and pro users`() {
+        var upgradeClicks = 0
+        var selectedAppTheme: AppThemeOption? = null
+        var selectedCorner: AppearanceCornerStyle? = null
+        var compactChanged: Boolean? = null
+
+        val settings = WorkSettings()
+        val today = JalaliDate(1405, 9, 16)
+
+        composeRule.setContent {
+            KarbanTheme(isProUnlocked = false) {
+                SettingsScreen(
+                    settings = settings,
+                    today = today,
+                    isProUnlocked = false,
+                    customAlarms = emptyList(),
+                    canUseBiometric = false,
+                    isAmbientPlaying = false,
+                    audioErrorMessage = null,
+                    isCheckingUpdate = false,
+                    updateStatusMessage = null,
+                    hasNotificationPermission = true,
+                    canScheduleExactAlarms = true,
+                    onRequestNotificationPermission = {},
+                    onOpenExactAlarmSettings = {},
+                    onSelectTheme = {},
+                    onSelectAppTheme = { selectedAppTheme = it },
+                    onSelectCornerStyle = { selectedCorner = it },
+                    onToggleCompactCards = { compactChanged = it },
+                    onUpdateAudio = {},
+                    onPickCustomAudio = {},
+                    onClearCustomAudio = {},
+                    onPlayPauseAmbient = {},
+                    onStopAmbient = {},
+                    onUpdateReminders = {},
+                    onSaveCustomAlarm = {},
+                    onDeleteCustomAlarm = {},
+                    onPreviewSound = { _, _ -> },
+                    onSetNewPin = {},
+                    onToggleLockEnabled = {},
+                    onToggleBiometric = {},
+                    onUpdateLockTimeout = {},
+                    onOpenProUpgrade = { upgradeClicks++ },
+                    onCheckForUpdate = {},
+                    onOpenPrayerTimes = {},
+                    onOpenAbout = {},
+                    onReplayIntro = {},
+                    onUpdateDailyRequiredMinutes = {},
+                    onUpdateExpectedStartMinutes = {},
+                    onToggleWorkingDay = {},
+                    onToggleWeekendDay = {},
+                    onSetUseCustomSchedule = {},
+                    onUpdateCustomScheduleDay = { _, _ -> },
+                    onUpdateOvertimeRule = {},
+                    onUpdateOvertimeThreshold = {},
+                    onSetCountHolidayAsOvertime = {},
+                    onUpdateAnnualLeaveQuota = {},
+                    onUpdateDateFormat = {},
+                    onExportJsonBackup = {},
+                    onRequestJsonRestore = {},
+                    onRequestImportFile = {},
+                    onToggleDemoMode = {},
+                    onDeleteAllData = {}
+                )
+            }
+        }
+
+        val listNode = composeRule.onNodeWithTag("settings_screen")
+        listNode.performScrollToNode(hasTestTag("settings_open_pro_button"))
+        composeRule.onNodeWithTag("settings_open_pro_button").assertIsDisplayed().performClick()
+
+        listNode.performScrollToNode(hasTestTag("app_theme_CLASSIC_NAVY_TURQUOISE"))
+        composeRule.onNodeWithTag("app_theme_CLASSIC_NAVY_TURQUOISE").assertIsDisplayed()
+        listNode.performScrollToNode(hasTestTag("app_theme_PRO_BLUE"))
+        composeRule.onNodeWithTag("app_theme_PRO_BLUE").assertIsDisplayed().performClick()
+        listNode.performScrollToNode(hasTestTag("app_theme_PRO_MODERN_DARK"))
+        composeRule.onNodeWithTag("app_theme_PRO_MODERN_DARK").assertIsDisplayed()
+        listNode.performScrollToNode(hasTestTag("app_theme_PRO_ELEGANT_PURPLE"))
+        composeRule.onNodeWithTag("app_theme_PRO_ELEGANT_PURPLE").assertIsDisplayed()
+
+        listNode.performScrollToNode(hasTestTag("corner_style_SOFT_PILL"))
+        composeRule.onNodeWithTag("corner_style_SOFT_PILL").assertIsDisplayed().performClick()
+        listNode.performScrollToNode(hasTestTag("compact_cards_switch"))
+        composeRule.onNodeWithTag("compact_cards_switch").assertIsDisplayed()
+        listNode.performScrollToNode(hasTestTag("personalization_pro_prompt"))
+        composeRule.onNodeWithTag("personalization_pro_prompt").assertIsDisplayed().performClick()
+
+        listNode.performScrollToNode(hasTestTag("app_lock_locked_card"))
+        composeRule.onNodeWithTag("app_lock_locked_card").assertIsDisplayed().performClick()
+
+        assertNull(selectedAppTheme)
+        assertNull(selectedCorner)
+        assertNull(compactChanged)
+        assertEquals(5, upgradeClicks)
+    }
+
+    @Test
+    fun `settings screen unlocked pro lets user configure theme, personalization, and pin recovery`() {
+        var selectedAppTheme: AppThemeOption? = null
+        var selectedCorner: AppearanceCornerStyle? = null
+        var compactChanged: Boolean? = null
+        var savedPinCreds: com.example.security.GeneratedPinCredentials? = null
+
+        val settings = WorkSettings()
+        val today = JalaliDate(1405, 9, 16)
+
+        composeRule.setContent {
+            KarbanTheme(isProUnlocked = true) {
+                SettingsScreen(
+                    settings = settings,
+                    today = today,
+                    isProUnlocked = true,
+                    customAlarms = emptyList(),
+                    canUseBiometric = false,
+                    isAmbientPlaying = false,
+                    audioErrorMessage = null,
+                    isCheckingUpdate = false,
+                    updateStatusMessage = null,
+                    hasNotificationPermission = true,
+                    canScheduleExactAlarms = true,
+                    onRequestNotificationPermission = {},
+                    onOpenExactAlarmSettings = {},
+                    onSelectTheme = {},
+                    onSelectAppTheme = { selectedAppTheme = it },
+                    onSelectCornerStyle = { selectedCorner = it },
+                    onToggleCompactCards = { compactChanged = it },
+                    onUpdateAudio = {},
+                    onPickCustomAudio = {},
+                    onClearCustomAudio = {},
+                    onPlayPauseAmbient = {},
+                    onStopAmbient = {},
+                    onUpdateReminders = {},
+                    onSaveCustomAlarm = {},
+                    onDeleteCustomAlarm = {},
+                    onPreviewSound = { _, _ -> },
+                    onSetNewPin = { savedPinCreds = it },
+                    onToggleLockEnabled = {},
+                    onToggleBiometric = {},
+                    onUpdateLockTimeout = {},
+                    onOpenProUpgrade = {},
+                    onCheckForUpdate = {},
+                    onOpenPrayerTimes = {},
+                    onOpenAbout = {},
+                    onReplayIntro = {},
+                    onUpdateDailyRequiredMinutes = {},
+                    onUpdateExpectedStartMinutes = {},
+                    onToggleWorkingDay = {},
+                    onToggleWeekendDay = {},
+                    onSetUseCustomSchedule = {},
+                    onUpdateCustomScheduleDay = { _, _ -> },
+                    onUpdateOvertimeRule = {},
+                    onUpdateOvertimeThreshold = {},
+                    onSetCountHolidayAsOvertime = {},
+                    onUpdateAnnualLeaveQuota = {},
+                    onUpdateDateFormat = {},
+                    onExportJsonBackup = {},
+                    onRequestJsonRestore = {},
+                    onRequestImportFile = {},
+                    onToggleDemoMode = {},
+                    onDeleteAllData = {}
+                )
+            }
+        }
+
+        val listNode = composeRule.onNodeWithTag("settings_screen")
+        listNode.performScrollToNode(hasTestTag("app_theme_PRO_BLUE"))
+        composeRule.onNodeWithTag("app_theme_PRO_BLUE").performClick()
+        listNode.performScrollToNode(hasTestTag("corner_style_SOFT_PILL"))
+        composeRule.onNodeWithTag("corner_style_SOFT_PILL").performClick()
+        listNode.performScrollToNode(hasTestTag("compact_cards_switch"))
+        composeRule.onNodeWithTag("compact_cards_switch").performClick()
+        assertEquals(AppThemeOption.PRO_BLUE, selectedAppTheme)
+        assertEquals(AppearanceCornerStyle.SOFT_PILL, selectedCorner)
+        assertEquals(true, compactChanged)
+
+        listNode.performScrollToNode(hasTestTag("app_lock_enable_switch"))
+        composeRule.onNodeWithTag("app_lock_enable_switch").assertIsDisplayed()
+        listNode.performScrollToNode(hasTestTag("setup_or_change_pin_button"))
+        composeRule.onNodeWithTag("setup_or_change_pin_button").assertIsDisplayed()
+
+        val createdCreds = com.example.security.AppLockManager.createPinCredentials("1234")
+        assertTrue(createdCreds.recoveryCodePlain.startsWith("KBN-"))
+        val configuredLock = AppLockSettings(
+            isEnabled = true,
+            pinHash = createdCreds.pinHash,
+            pinSalt = createdCreds.pinSalt,
+            recoveryHash = createdCreds.recoveryHash,
+            recoverySalt = createdCreds.recoverySalt
+        )
+        assertTrue(com.example.security.AppLockManager.verifyPin("1234", configuredLock))
+        assertTrue(com.example.security.AppLockManager.verifyRecoveryCode(createdCreds.recoveryCodePlain, configuredLock))
+        val resetCreds = com.example.security.AppLockManager.createPinCredentials("5678")
+        val updatedLock = configuredLock.copy(
+            pinHash = resetCreds.pinHash,
+            pinSalt = resetCreds.pinSalt,
+            recoveryHash = resetCreds.recoveryHash,
+            recoverySalt = resetCreds.recoverySalt
+        )
+        assertTrue(com.example.security.AppLockManager.verifyPin("5678", updatedLock))
+        assertFalse(com.example.security.AppLockManager.verifyRecoveryCode(createdCreds.recoveryCodePlain, updatedLock))
+    }
+
+    @Test
+    fun `reports screen shows pdf, excel, import, weekly and monthly charts for free and pro users`() {
+        var pdfClicks = 0
+        var excelClicks = 0
+        var importClicks = 0
+        var upgradeClicks = 0
+        val settings = WorkSettings()
+        val records = listOf(
+            AttendanceRecord(
+                id = 1,
+                date = JalaliDate(1405, 9, 10),
+                recordType = RecordType.WORK,
+                arrivalMinutes = 480,
+                departureMinutes = 1020,
+                breakMinutes = 30,
+                netMinutes = 510,
+                overtimeMinutes = 30
+            )
+        )
+        val summary = WorkCalculator.summarizeMonth(1405, 9, records, settings)
+
+        composeRule.setContent {
+            KarbanTheme(isProUnlocked = false) {
+                ReportsScreen(
+                    uiState = ReportsUiState(year = 1405, month = 9, summary = summary, settings = settings),
+                    isProUnlocked = false,
+                    onPrevMonth = {},
+                    onNextMonth = {},
+                    onGoCurrentMonth = {},
+                    onExportCsv = {},
+                    onExportPdf = { _, _ -> pdfClicks++ },
+                    onExportExcel = { _, _ -> excelClicks++ },
+                    onRequestImportFile = { importClicks++ },
+                    onOpenProUpgrade = { upgradeClicks++ },
+                    onEditRecord = {},
+                    onDeleteRecord = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("export_csv_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_pdf_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("export_excel_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("import_report_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("report_period_MONTHLY").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("report_period_WEEKLY").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("reports_pro_locked_card").performScrollTo().assertIsDisplayed().performClick()
+
+        assertEquals(1, pdfClicks)
+        assertEquals(1, excelClicks)
+        assertEquals(1, importClicks)
+        assertEquals(1, upgradeClicks)
     }
 }

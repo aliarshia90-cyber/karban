@@ -67,6 +67,7 @@ import com.example.ui.theme.StatusLeave
 import com.example.ui.theme.StatusMission
 import com.example.ui.theme.StatusShortage
 import com.example.ui.theme.StatusWork
+import com.example.ui.theme.karbanAppearance
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -121,21 +122,23 @@ fun CalendarScreen(
         isOfficialOrCustomHoliday = selectedHolidayStatus.isHolidayOverall
     )
 
+    val appearance = MaterialTheme.karbanAppearance
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("calendar_screen"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (appearance.compactCards) 10.dp else 14.dp)
     ) {
         // Month Switcher Card
         item {
             Card(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(appearance.cardCornerDp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(appearance.cardPaddingDp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -265,12 +268,12 @@ fun CalendarScreen(
         // Selected Date Panel with Holiday/Occasion Details
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(appearance.cardCornerDp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(appearance.cardPaddingDp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -389,7 +392,7 @@ fun CalendarScreen(
                                 .weight(1f)
                                 .height(48.dp)
                                 .testTag("calendar_add_work_button"),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(appearance.buttonCornerDp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Add,
@@ -405,7 +408,7 @@ fun CalendarScreen(
                                 .weight(1f)
                                 .height(48.dp)
                                 .testTag("calendar_add_leave_button"),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(appearance.buttonCornerDp)
                         ) {
                             Text("مرخصی / غیبت")
                         }

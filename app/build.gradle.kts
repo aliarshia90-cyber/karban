@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.karban.hrxmpq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.0.1"
+    versionCode = 3
+    versionName = "1.1.0"
 
     val bazaarRsaKey = (System.getenv("BAZAAR_RSA_PUBLIC_KEY") ?: findProperty("BAZAAR_RSA_PUBLIC_KEY")?.toString() ?: "")
       .replace("\\", "\\\\")

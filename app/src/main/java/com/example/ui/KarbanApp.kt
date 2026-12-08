@@ -1393,17 +1393,21 @@ fun KarbanApp(
                                 },
                                 onRequestImportFile = {
                                     audioManager.playClick()
-                                    openImportFileLauncher.launch(
-                                        arrayOf(
-                                            "application/json",
-                                            "text/csv",
-                                            "text/comma-separated-values",
-                                            "application/vnd.ms-excel",
-                                            "text/xml",
-                                            "application/xml",
-                                            "text/*"
+                                    if (!isProUnlocked) {
+                                        secondaryRoute = SecondaryRoute.PRO_UPGRADE
+                                    } else {
+                                        openImportFileLauncher.launch(
+                                            arrayOf(
+                                                "application/json",
+                                                "text/csv",
+                                                "text/comma-separated-values",
+                                                "application/vnd.ms-excel",
+                                                "text/xml",
+                                                "application/xml",
+                                                "text/*"
+                                            )
                                         )
-                                    )
+                                    }
                                 },
                                 onToggleDemoMode = { enabled ->
                                     viewModel.setDemoMode(enabled) {

@@ -194,6 +194,14 @@ fun ProThemeAndAppearanceSection(
                                     fontWeight = FontWeight.Bold
                                 )
                                 if (option.requiresPro) {
+                                    if (locked) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Lock,
+                                            contentDescription = "قفل نسخه حرفه‌ای",
+                                            tint = colors.proGold,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
                                     ProBadgeChip(label = if (isProUnlocked) "فعال" else "Pro")
                                 }
                             }
@@ -218,54 +226,88 @@ fun ProThemeAndAppearanceSection(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
-                ProBadgeChip(label = "Pro")
+                ProBadgeChip(label = if (isProUnlocked) "فعال" else "Pro")
             }
 
-            if (!isProUnlocked) {
-                Text(
-                    text = "سفارشی‌سازی انحنای کارت‌ها و فشردگی نمایش در نسخه حرفه‌ای فعال می‌شود.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.proGold,
-                    modifier = Modifier.clickable(onClick = onOpenProUpgrade)
-                )
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    AppearanceCornerStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = cornerStyle == style,
-                            onClick = { onSelectCornerStyle(style) },
-                            label = { Text(style.titleFa) },
-                            modifier = Modifier.testTag("corner_style_${style.name}")
-                        )
-                    }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AppearanceCornerStyle.entries.forEach { style ->
+                    val chipSelected = if (isProUnlocked) cornerStyle == style else style == AppearanceCornerStyle.ROUNDED
+                    FilterChip(
+                        selected = chipSelected,
+                        onClick = {
+                            if (isProUnlocked) onSelectCornerStyle(style) else onOpenProUpgrade()
+                        },
+                        leadingIcon = if (!isProUnlocked) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = colors.proGold,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        } else null,
+                        label = { Text(style.titleFa) },
+                        modifier = Modifier.testTag("corner_style_${style.name}")
+                    )
                 }
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = !isProUnlocked, onClick = onOpenProUpgrade)
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
                             text = "حالت فشرده کارت‌ها",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            text = "نمایش اطلاعات بیشتر در صفحه با فاصله‌بندی کمتر",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (!isProUnlocked) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = "نیازمند نسخه حرفه‌ای",
+                                tint = colors.proGold,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
-                    Switch(
-                        checked = compactCards,
-                        onCheckedChange = onToggleCompactCards,
-                        modifier = Modifier.testTag("compact_cards_switch")
+                    Text(
+                        text = "نمایش اطلاعات بیشتر در صفحه با فاصله‌بندی کمتر",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Switch(
+                    checked = isProUnlocked && compactCards,
+                    onCheckedChange = { checked ->
+                        if (isProUnlocked) onToggleCompactCards(checked) else onOpenProUpgrade()
+                    },
+                    modifier = Modifier.testTag("compact_cards_switch")
+                )
+            }
+
+            if (!isProUnlocked) {
+                Text(
+                    text = "برای فعال‌سازی پوسته‌های اختصاصی، تغییر انحنای کارت‌ها و حالت فشرده به نسخه حرفه‌ای ارتقا دهید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.proGold,
+                    modifier = Modifier
+                        .clickable(onClick = onOpenProUpgrade)
+                        .testTag("personalization_pro_prompt")
+                )
             }
         }
     }
@@ -785,7 +827,9 @@ private fun SetupPinDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_pin_input")
                 )
                 OutlinedTextField(
                     value = confirmPin,
@@ -797,7 +841,9 @@ private fun SetupPinDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_confirm_pin_input")
                 )
                 error?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -820,7 +866,8 @@ private fun SetupPinDialog(
                             onPinCreated(AppLockManager.createPinCredentials(p1))
                         }
                     }
-                }
+                },
+                modifier = Modifier.testTag("setup_pin_submit_button")
             ) {
                 Text("ثبت پین")
             }
