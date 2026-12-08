@@ -1,14 +1,20 @@
-# Dependencies
-node_modules/
+# Gradle & Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+.build-outputs/
+*.apk
+*.aab
+*.ap_
 
-# Build output
-dist/
+# IDE & OS files
+.idea/
+*.iml
+.DS_Store
+*.log
 
 # Environment files
 .env
 .env.local
 .env.*.local
-
-# OS & editor files
-.DS_Store
-*.log

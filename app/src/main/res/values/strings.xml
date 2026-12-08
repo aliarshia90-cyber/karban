@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">کاربان</string>
+    <string name="app_tagline">ردیاب شخصی حضور و غیاب و ساعات کاری</string>
+    <string name="notification_channel_reminders_name">یادآورهای حضور و زنگ‌ها</string>
+    <string name="notification_channel_reminders_desc">یادآور ثبت ورود، خروج و زنگ‌های سفارشی کاربان</string>
+    <string name="notification_channel_prayer_name">اوقات شرعی و اذان</string>
+    <string name="notification_channel_prayer_desc">اعلان وقت‌های شرعی بر اساس شهر و روش محاسبه</string>
+</resources>

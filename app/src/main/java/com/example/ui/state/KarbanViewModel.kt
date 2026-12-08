@@ -1,0 +1,764 @@
+package com.example.ui.state
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.audio.KarbanAudioManager
+import com.example.billing.BazaarBillingUiState
+import com.example.billing.BillingManager
+import com.example.data.export.BackupAndExportManager
+import com.example.data.export.KarbanBackupPayload
+import com.example.data.export.KarbanImportPreview
+import com.example.data.export.PdfReportExporter
+import com.example.data.repository.AttendanceRepository
+import com.example.domain.calculation.WorkCalculator
+import com.example.domain.jalali.JalaliDate
+import com.example.domain.jalali.JalaliDateFormat
+import com.example.domain.model.AppThemeOption
+import com.example.domain.model.AppearanceCornerStyle
+import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.AudioSettings
+import com.example.domain.model.CustomAlarm
+import com.example.domain.model.CustomHoliday
+import com.example.domain.model.DailyPrayerTimes
+import com.example.domain.model.MonthlyReportSummary
+import com.example.domain.model.OvertimeRule
+import com.example.domain.model.PrayerSettings
+import com.example.domain.model.ProEntitlement
+import com.example.domain.model.ReminderSettings
+import com.example.domain.model.ThemeMode
+import com.example.domain.model.WorkSettings
+import com.example.domain.pro.ProEntitlementVerifier
+import com.example.notifications.KarbanAlarmScheduler
+import com.example.security.AppLockManager
+import com.example.security.GeneratedPinCredentials
+import com.example.update.RemoteUpdateInfo
+import com.example.update.UpdateCheckResult
+import com.example.update.UpdateChecker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class DashboardUiState(
+    val today: JalaliDate,
+    val settings: WorkSettings,
+    val currentMonthSummary: MonthlyReportSummary,
+    val remainingAnnualLeaveDays: Int,
+    val totalRecordCount: Int,
+    val todayPrayerTimes: DailyPrayerTimes?,
+)
+
+data class CalendarUiState(
+    val today: JalaliDate,
+    val year: Int,
+    val month: Int,
+    val selectedDate: JalaliDate,
+    val monthRecords: List<AttendanceRecord>,
+    val customHolidays: Map<String, CustomHoliday>,
+    val settings: WorkSettings,
+)
+
+data class ReportsUiState(
+    val year: Int,
+    val month: Int,
+    val summary: MonthlyReportSummary,
+    val settings: WorkSettings,
+)
+
+private data class YearMonth(val year: Int, val month: Int)
+
+class KarbanViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext = application.applicationContext
+    private val repository = AttendanceRepository(appContext)
+    val audioManager = KarbanAudioManager(appContext)
+
+    private val initialToday = JalaliDate.today()
+    private val _today = MutableStateFlow(initialToday)
+    val today: StateFlow<JalaliDate> = _today.asStateFlow()
+
+    private val _calendarYm = MutableStateFlow(YearMonth(initialToday.year, initialToday.month))
+    private val _selectedCalendarDate = MutableStateFlow(initialToday)
+    private val _reportYm = MutableStateFlow(YearMonth(initialToday.year, initialToday.month))
+
+    val settings: StateFlow<WorkSettings> = repository.settingsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        WorkSettings(),
+    )
+
+    val proEntitlement: StateFlow<ProEntitlement> = repository.proEntitlementFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        ProEntitlement(),
+    )
+
+    val isProUnlocked: StateFlow<Boolean> = proEntitlement
+        .combine(_today) { ent, _ -> ProEntitlementVerifier.isEntitlementValid(ent) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val records: StateFlow<List<AttendanceRecord>> = repository.recordsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        emptyList(),
+    )
+
+    private val holidaysList: StateFlow<List<CustomHoliday>> = repository.holidaysFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        emptyList(),
+    )
+
+    val customHolidays: StateFlow<Map<String, CustomHoliday>> = holidaysList
+        .combine(_today) { list, _ -> list.associateBy { it.dateKey } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val customAlarms: StateFlow<List<CustomAlarm>> = repository.alarmsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        emptyList(),
+    )
+
+    private val _todayPrayerTimes = MutableStateFlow<DailyPrayerTimes?>(null)
+    val todayPrayerTimes: StateFlow<DailyPrayerTimes?> = _todayPrayerTimes.asStateFlow()
+
+    val isAmbientPlaying: StateFlow<Boolean> = audioManager.isAmbientPlaying
+
+    private val _billingUiState = MutableStateFlow(BillingManager.getInitialState(appContext))
+    val billingUiState: StateFlow<BazaarBillingUiState> = _billingUiState.asStateFlow()
+
+    private val _availableUpdate = MutableStateFlow<RemoteUpdateInfo?>(null)
+    val availableUpdate: StateFlow<RemoteUpdateInfo?> = _availableUpdate.asStateFlow()
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _isAppLocked = MutableStateFlow(false)
+    val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+
+    private val _showSplashIntro = MutableStateFlow(false)
+    val showSplashIntro: StateFlow<Boolean> = _showSplashIntro.asStateFlow()
+
+    private var initialStateChecked = false
+    private var lastBackgroundMillis = 0L
+
+    val dashboardUiState: StateFlow<DashboardUiState> = combine(
+        _today,
+        settings,
+        records,
+        _todayPrayerTimes,
+    ) { todayVal, s, allRecords, prayer ->
+        val monthRecords = allRecords.filter { it.date.year == todayVal.year && it.date.month == todayVal.month }
+        val yearRecords = allRecords.filter { it.date.year == todayVal.year }
+        val summary = WorkCalculator.summarizeMonth(todayVal.year, todayVal.month, monthRecords, s)
+        val remaining = WorkCalculator.remainingAnnualLeaveDays(yearRecords, s)
+        DashboardUiState(
+            today = todayVal,
+            settings = s,
+            currentMonthSummary = summary,
+            remainingAnnualLeaveDays = remaining,
+            totalRecordCount = allRecords.size,
+            todayPrayerTimes = prayer,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        DashboardUiState(
+            today = initialToday,
+            settings = WorkSettings(),
+            currentMonthSummary = WorkCalculator.summarizeMonth(
+                initialToday.year,
+                initialToday.month,
+                emptyList(),
+            ),
+            remainingAnnualLeaveDays = 26,
+            totalRecordCount = 0,
+            todayPrayerTimes = null,
+        ),
+    )
+
+    val calendarUiState: StateFlow<CalendarUiState> = combine(
+        _today,
+        _calendarYm,
+        _selectedCalendarDate,
+        records,
+        customHolidays,
+        settings,
+    ) { arr ->
+        val todayVal = arr[0] as JalaliDate
+        val ym = arr[1] as YearMonth
+        val selected = arr[2] as JalaliDate
+        @Suppress("UNCHECKED_CAST")
+        val allRecords = arr[3] as List<AttendanceRecord>
+        @Suppress("UNCHECKED_CAST")
+        val holidays = arr[4] as Map<String, CustomHoliday>
+        val s = arr[5] as WorkSettings
+        val monthRecords = allRecords.filter { it.date.year == ym.year && it.date.month == ym.month }
+        CalendarUiState(
+            today = todayVal,
+            year = ym.year,
+            month = ym.month,
+            selectedDate = selected,
+            monthRecords = monthRecords,
+            customHolidays = holidays,
+            settings = s,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        CalendarUiState(
+            today = initialToday,
+            year = initialToday.year,
+            month = initialToday.month,
+            selectedDate = initialToday,
+            monthRecords = emptyList(),
+            customHolidays = emptyMap(),
+            settings = WorkSettings(),
+        ),
+    )
+
+    val reportsUiState: StateFlow<ReportsUiState> = combine(
+        _reportYm,
+        records,
+        settings,
+    ) { ym, allRecords, s ->
+        val monthRecords = allRecords.filter { it.date.year == ym.year && it.date.month == ym.month }
+        ReportsUiState(
+            year = ym.year,
+            month = ym.month,
+            summary = WorkCalculator.summarizeMonth(ym.year, ym.month, monthRecords, s),
+            settings = s,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        ReportsUiState(
+            year = initialToday.year,
+            month = initialToday.month,
+            summary = WorkCalculator.summarizeMonth(initialToday.year, initialToday.month, emptyList()),
+            settings = WorkSettings(),
+        ),
+    )
+
+    init {
+        viewModelScope.launch {
+            val s = repository.getSettings()
+            val ent = repository.getProEntitlement()
+            val pro = ProEntitlementVerifier.isEntitlementValid(ent)
+            if (!initialStateChecked) {
+                initialStateChecked = true
+                _isAppLocked.value = pro && s.appLock.isEnabled && s.appLock.hasPinConfigured
+                _showSplashIntro.value = !s.hasSeenIntro
+            }
+            _todayPrayerTimes.value = repository.getOrCalculatePrayerTimes(_today.value, s.prayer)
+        }
+
+        // Sync audio settings
+        viewModelScope.launch {
+            combine(settings, isProUnlocked) { s, pro -> s.audio to pro }
+                .collect { (audio, pro) ->
+                    audioManager.updateSettings(audio, pro)
+                }
+        }
+
+        // Collect audio error notifications
+        viewModelScope.launch {
+            audioManager.audioErrorMessage.collect { msg ->
+                if (!msg.isNullOrBlank()) {
+                    showSnackbar(msg)
+                    audioManager.clearAudioError()
+                }
+            }
+        }
+
+        // Recalculate prayer times when date or prayer settings change
+        viewModelScope.launch {
+            combine(_today, settings) { d, s -> d to s.prayer }
+                .collect { (d, prayer) ->
+                    _todayPrayerTimes.value = repository.getOrCalculatePrayerTimes(d, prayer)
+                }
+        }
+
+        // Reschedule system alarms whenever settings/alarms/pro change
+        viewModelScope.launch {
+            combine(settings, customAlarms, isProUnlocked) { s, alarms, pro ->
+                Triple(s, alarms, pro)
+            }.collect { (s, alarms, pro) ->
+                KarbanAlarmScheduler.rescheduleAll(appContext, s, alarms, pro)
+            }
+        }
+    }
+
+    fun onForegroundChanged(inForeground: Boolean) {
+        audioManager.onForegroundChanged(inForeground)
+        if (!inForeground) {
+            lastBackgroundMillis = System.currentTimeMillis()
+        } else {
+            val currentSettings = settings.value
+            if (isProUnlocked.value &&
+                lastBackgroundMillis > 0L &&
+                AppLockManager.shouldLockOnResume(
+                    lastBackgroundMillis = lastBackgroundMillis,
+                    nowMillis = System.currentTimeMillis(),
+                    settings = currentSettings.appLock,
+                )
+            ) {
+                _isAppLocked.value = true
+            }
+        }
+    }
+
+    fun showSnackbar(msg: String) {
+        _snackbarMessage.value = msg
+    }
+
+    fun clearSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    fun unlockApp() {
+        _isAppLocked.value = false
+    }
+
+    fun finishSplashIntro() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(hasSeenIntro = true) }
+            _showSplashIntro.value = false
+        }
+    }
+
+    fun replaySplashIntro() {
+        _showSplashIntro.value = true
+    }
+
+    fun refreshToday() {
+        _today.value = JalaliDate.today()
+    }
+
+    fun changeCalendarMonth(deltaMonths: Int) {
+        val current = _calendarYm.value
+        val shifted = JalaliDate(current.year, current.month, 1).plusMonths(deltaMonths)
+        _calendarYm.value = YearMonth(shifted.year, shifted.month)
+        val clampedDay = minOf(
+            _selectedCalendarDate.value.day,
+            JalaliDate.daysInMonth(shifted.year, shifted.month),
+        )
+        _selectedCalendarDate.value = JalaliDate(shifted.year, shifted.month, clampedDay)
+    }
+
+    fun goToTodayInCalendar() {
+        val t = JalaliDate.today()
+        _today.value = t
+        _calendarYm.value = YearMonth(t.year, t.month)
+        _selectedCalendarDate.value = t
+    }
+
+    fun selectCalendarDate(date: JalaliDate) {
+        _calendarYm.value = YearMonth(date.year, date.month)
+        _selectedCalendarDate.value = date
+    }
+
+    fun changeReportMonth(deltaMonths: Int) {
+        val current = _reportYm.value
+        val shifted = JalaliDate(current.year, current.month, 1).plusMonths(deltaMonths)
+        _reportYm.value = YearMonth(shifted.year, shifted.month)
+    }
+
+    fun goToCurrentMonthReport() {
+        val t = JalaliDate.today()
+        _reportYm.value = YearMonth(t.year, t.month)
+    }
+
+    fun saveRecord(record: AttendanceRecord) {
+        viewModelScope.launch {
+            repository.saveRecord(record)
+        }
+    }
+
+    fun deleteRecord(id: Long) {
+        viewModelScope.launch {
+            repository.deleteRecord(id)
+        }
+    }
+
+    fun toggleCustomHoliday(date: JalaliDate, title: String = "تعطیل ثبت‌شده") {
+        viewModelScope.launch {
+            if (customHolidays.value.containsKey(date.key)) {
+                repository.removeCustomHoliday(date.key)
+            } else {
+                repository.setCustomHoliday(date.key, title)
+            }
+        }
+    }
+
+    private fun mutateSettings(transform: (WorkSettings) -> WorkSettings) {
+        viewModelScope.launch {
+            repository.updateSettings(transform)
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) = mutateSettings { it.copy(themeMode = mode) }
+    fun setAppThemeOption(option: AppThemeOption) = mutateSettings { it.copy(appThemeOption = option) }
+    fun setCornerStyle(style: AppearanceCornerStyle) = mutateSettings { it.copy(cornerStyle = style) }
+    fun setCompactCards(compact: Boolean) = mutateSettings { it.copy(compactCards = compact) }
+
+    fun toggleAmbientAudio() = mutateSettings {
+        it.copy(audio = it.audio.copy(ambientEnabled = !it.audio.ambientEnabled))
+    }
+
+    fun updateAudioSettings(transform: (AudioSettings) -> AudioSettings) = mutateSettings {
+        it.copy(audio = transform(it.audio))
+    }
+
+    fun setCustomAudioUri(uri: Uri?) {
+        if (uri == null) {
+            mutateSettings {
+                it.copy(
+                    audio = it.audio.copy(
+                        customAudioUri = null,
+                        customAudioName = null,
+                    )
+                )
+            }
+            return
+        }
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        val displayName = resolveDisplayName(uri) ?: "فایل صوتی سفارشی"
+        mutateSettings {
+            it.copy(
+                audio = it.audio.copy(
+                    customAudioUri = uri.toString(),
+                    customAudioName = displayName,
+                    ambientEnabled = true,
+                )
+            )
+        }
+        audioManager.playSuccess()
+        showSnackbar("موسیقی «$displayName» انتخاب شد.")
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) cursor.getString(idx) else null
+                    } else null
+                }
+        }.getOrNull()
+    }
+
+    fun updateReminderSettings(transform: (ReminderSettings) -> ReminderSettings) = mutateSettings {
+        it.copy(reminders = transform(it.reminders))
+    }
+
+    fun saveCustomAlarm(alarm: CustomAlarm) {
+        viewModelScope.launch {
+            repository.saveCustomAlarm(alarm)
+        }
+    }
+
+    fun deleteCustomAlarm(id: Long) {
+        viewModelScope.launch {
+            repository.deleteCustomAlarm(id)
+        }
+    }
+
+    fun updatePrayerSettings(transform: (PrayerSettings) -> PrayerSettings) = mutateSettings {
+        it.copy(prayer = transform(it.prayer))
+    }
+
+    fun updateDailyRequiredMinutes(minutes: Int) = mutateSettings {
+        it.copy(dailyRequiredMinutes = minutes.coerceIn(60, 960))
+    }
+
+    fun updateExpectedStartMinutes(minutes: Int) = mutateSettings {
+        it.copy(expectedStartMinutes = minutes.coerceIn(0, 1439))
+    }
+
+    fun toggleWorkingDay(dayIndex: Int) = mutateSettings { s ->
+        val newWorking = s.workingDays.toMutableSet()
+        val newWeekend = s.weekendDays.toMutableSet()
+        if (dayIndex in newWorking) {
+            if (newWorking.size > 1) {
+                newWorking.remove(dayIndex)
+                newWeekend.add(dayIndex)
+            }
+        } else {
+            newWorking.add(dayIndex)
+            newWeekend.remove(dayIndex)
+        }
+        s.copy(
+            workingDays = newWorking.sorted(),
+            weekendDays = newWeekend.sorted(),
+        )
+    }
+
+    fun toggleWeekendDay(dayIndex: Int) = mutateSettings { s ->
+        val newWeekend = s.weekendDays.toMutableSet()
+        val newWorking = s.workingDays.toMutableSet()
+        if (dayIndex in newWeekend) {
+            newWeekend.remove(dayIndex)
+            newWorking.add(dayIndex)
+        } else if (newWorking.size > 1 || dayIndex !in newWorking) {
+            newWeekend.add(dayIndex)
+            newWorking.remove(dayIndex)
+        }
+        s.copy(
+            workingDays = newWorking.sorted(),
+            weekendDays = newWeekend.sorted(),
+        )
+    }
+
+    fun setUseCustomSchedule(enabled: Boolean) = mutateSettings { it.copy(useCustomSchedule = enabled) }
+
+    fun updateCustomScheduleDay(dayIndex: Int, minutes: Int) = mutateSettings { s ->
+        val updated = s.customScheduleMinutes.toMutableMap()
+        updated[dayIndex] = minutes.coerceIn(0, 960)
+        s.copy(customScheduleMinutes = updated)
+    }
+
+    fun updateOvertimeRule(rule: OvertimeRule) = mutateSettings { it.copy(overtimeRule = rule) }
+
+    fun updateOvertimeThreshold(minutes: Int) = mutateSettings {
+        it.copy(overtimeThresholdMinutes = minutes.coerceIn(0, 240))
+    }
+
+    fun setCountHolidayAsOvertime(enabled: Boolean) = mutateSettings {
+        it.copy(countHolidayWorkAsOvertime = enabled)
+    }
+
+    fun updateAnnualLeaveQuota(days: Int) = mutateSettings {
+        it.copy(annualLeaveQuotaDays = days.coerceIn(0, 120))
+    }
+
+    fun updateDateFormat(format: JalaliDateFormat) = mutateSettings { it.copy(dateFormat = format) }
+
+    fun setNewAppLockPin(creds: GeneratedPinCredentials) = mutateSettings { s ->
+        s.copy(
+            appLock = s.appLock.copy(
+                isEnabled = true,
+                pinHash = creds.pinHash,
+                pinSalt = creds.pinSalt,
+                recoveryHash = creds.recoveryHash,
+                recoverySalt = creds.recoverySalt,
+            )
+        )
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) = mutateSettings { s ->
+        s.copy(appLock = s.appLock.copy(isEnabled = enabled))
+    }
+
+    fun setAppLockBiometric(enabled: Boolean) = mutateSettings { s ->
+        s.copy(appLock = s.appLock.copy(biometricEnabled = enabled))
+    }
+
+    fun setAppLockTimeout(seconds: Int) = mutateSettings { s ->
+        s.copy(appLock = s.appLock.copy(lockTimeoutSeconds = maxOf(0, seconds)))
+    }
+
+    fun setDemoMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setDemoMode(enabled, _today.value)
+        }
+    }
+
+    fun buildJsonBackup(): String = BackupAndExportManager.exportToJson(
+        records = records.value,
+        holidays = holidaysList.value,
+        settings = settings.value,
+        customAlarms = customAlarms.value,
+    )
+
+    fun buildMonthlyCsv(
+        summary: MonthlyReportSummary,
+        dateFormat: JalaliDateFormat,
+        workSettings: WorkSettings,
+    ): String = BackupAndExportManager.exportMonthlyReportCsv(summary, dateFormat, workSettings)
+
+    fun buildMonthlyExcelXml(
+        summary: MonthlyReportSummary,
+        periodTitle: String,
+        dateFormat: JalaliDateFormat,
+        workSettings: WorkSettings,
+    ): String = BackupAndExportManager.exportExcelXml(summary, periodTitle, dateFormat, workSettings)
+
+    fun writeTextToUri(uri: Uri, content: String, successMessage: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(content.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    } ?: error("امکان باز کردن مسیر ذخیره‌سازی وجود ندارد.")
+                }
+            }
+            if (result.isSuccess) {
+                audioManager.playSuccess()
+                showSnackbar(successMessage)
+            } else {
+                audioManager.playWarning()
+                showSnackbar(result.exceptionOrNull()?.message ?: "خطا در ذخیره فایل.")
+            }
+        }
+    }
+
+    fun writePdfToUri(
+        uri: Uri,
+        summary: MonthlyReportSummary,
+        periodTitle: String,
+    ) {
+        val currentSettings = settings.value
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openOutputStream(uri)?.use { stream ->
+                        PdfReportExporter.exportMonthlyPdf(
+                            context = appContext,
+                            outputStream = stream,
+                            summary = summary,
+                            periodTitle = periodTitle,
+                            dateFormat = currentSettings.dateFormat,
+                            settings = currentSettings,
+                        )
+                        stream.flush()
+                    } ?: error("امکان ایجاد فایل PDF وجود ندارد.")
+                }
+            }
+            if (result.isSuccess) {
+                audioManager.playSuccess()
+                showSnackbar("فایل PDF فارسی گزارش ذخیره شد.")
+            } else {
+                audioManager.playWarning()
+                showSnackbar(result.exceptionOrNull()?.message ?: "خطا در ساخت فایل PDF.")
+            }
+        }
+    }
+
+    fun readTextFromUri(
+        uri: Uri,
+        onResult: (Result<String>) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("فایل انتخاب‌شده قابل خواندن نیست.")
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun parseBackupJson(json: String): KarbanBackupPayload =
+        BackupAndExportManager.parseFromJson(json)
+
+    fun parseImportedFile(content: String): KarbanImportPreview =
+        BackupAndExportManager.parseImportedFile(content)
+
+    fun applyBackup(payload: KarbanBackupPayload) {
+        viewModelScope.launch {
+            repository.restoreBackup(
+                records = payload.records,
+                holidays = payload.holidays,
+                settings = payload.settings,
+                customAlarms = payload.customAlarms,
+            )
+            audioManager.playSuccess()
+            showSnackbar("بازیابی پشتیبان با موفقیت انجام شد.")
+        }
+    }
+
+    fun applyImportPreview(preview: KarbanImportPreview) {
+        viewModelScope.launch {
+            if (preview.replacesAllExistingData) {
+                repository.restoreBackup(
+                    records = preview.records,
+                    holidays = preview.holidays,
+                    settings = preview.settings,
+                    customAlarms = preview.customAlarms,
+                )
+            } else {
+                repository.importReportRecords(preview.records)
+            }
+            audioManager.playSuccess()
+            showSnackbar("وارد کردن اطلاعات با موفقیت انجام شد.")
+        }
+    }
+
+    fun deleteAllData() {
+        viewModelScope.launch {
+            repository.deleteAllUserData()
+            audioManager.playWarning()
+            showSnackbar("تمام داده‌ها و رکوردهای ثبت‌شده حذف شدند.")
+        }
+    }
+
+    fun purchasePro() {
+        _billingUiState.value = BillingManager.getUnconfiguredPurchaseState(appContext)
+    }
+
+    fun restoreProPurchase() {
+        _billingUiState.value = BillingManager.getUnconfiguredRestoreState(appContext)
+    }
+
+    fun clearBillingFeedback() {
+        _billingUiState.value = BillingManager.getInitialState(appContext)
+    }
+
+    fun checkForUpdatesManually() {
+        viewModelScope.launch {
+            val res = UpdateChecker.checkForUpdates(forceManualCheck = true)
+            repository.updateSettings {
+                it.copy(updateState = it.updateState.copy(lastCheckMillis = System.currentTimeMillis()))
+            }
+            when (res) {
+                is UpdateCheckResult.Disabled ->
+                    showSnackbar("بررسی خودکار نسخه جدید هنوز به سرور انتشار متصل نشده است.")
+                is UpdateCheckResult.UpToDate ->
+                    showSnackbar("شما از آخرین نسخه کاربان استفاده می‌کنید.")
+                is UpdateCheckResult.UpdateAvailable ->
+                    _availableUpdate.value = res.info
+                is UpdateCheckResult.Failed ->
+                    showSnackbar(res.messageFa)
+                is UpdateCheckResult.SkippedCooldown -> Unit
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        val upd = _availableUpdate.value
+        if (upd != null) {
+            mutateSettings {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        dismissedVersionCode = upd.latestVersionCode,
+                        lastCheckMillis = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
+        _availableUpdate.value = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        audioManager.release()
+    }
+}
