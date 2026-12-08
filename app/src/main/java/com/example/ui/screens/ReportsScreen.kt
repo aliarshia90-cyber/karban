@@ -559,6 +559,31 @@ fun ReportsScreen(
                             colors.chartMission,
                         )
                     }
+
+                    HorizontalDivider(color = colors.outlineVariant)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "نمودار مقایسه ساعات $periodTitle",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
+                        )
+                        WorkTrendBarChart(
+                            entries = listOf(
+                                ChartBarEntry("کارکرد", summary.totalWorkMinutes),
+                                ChartBarEntry("اضافه", summary.totalOvertimeMinutes),
+                                ChartBarEntry("کسری", summary.totalShortageMinutes),
+                                ChartBarEntry("تاخیر", summary.totalLatenessMinutes),
+                            ),
+                            primaryColor = colors.chartWork,
+                            secondaryColor = colors.chartOvertime,
+                            primaryLegend = "ساعت‌های ثبت‌شده ماه",
+                            secondaryLegend = "اضافه‌کاری",
+                            isProUnlocked = false,
+                            testTagPrefix = "reports_free_chart",
+                        )
+                    }
                 }
             }
         }

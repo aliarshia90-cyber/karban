@@ -20,12 +20,15 @@ import com.example.domain.model.CustomAlarm
 import com.example.domain.model.PrayerKey
 import com.example.domain.model.WorkSettings
 import com.example.domain.prayer.PrayerTimesCalculator
+import com.example.update.RemoteUpdateInfo
 import java.util.Calendar
 
 object KarbanAlarmScheduler {
     const val CHANNEL_REMINDERS = "karban_reminders"
     const val CHANNEL_ADHAN = "karban_adhan"
     const val CHANNEL_CUSTOM = "karban_custom_alarms"
+    const val CHANNEL_UPDATES = "karban_updates"
+    const val NOTIF_ID_APP_UPDATE = 9101
 
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_BODY = "extra_body"
@@ -65,8 +68,36 @@ object KarbanAlarmScheduler {
             ).apply {
                 description = "یادآورهای متعدد اختصاصی نسخه حرفه‌ای"
             },
+            NotificationChannel(
+                CHANNEL_UPDATES,
+                "به‌روزرسانی‌های برنامه",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "اطلاع‌رسانی انتشار نسخه جدید کاربان در بازار"
+            },
         )
         manager.createNotificationChannels(channels)
+    }
+
+    fun notifyAppUpdateAvailable(context: Context, info: RemoteUpdateInfo): Boolean {
+        ensureChannels(context)
+        if (!hasNotificationPermission(context)) return false
+        val versionFa = PersianFormatters.toPersianDigits(info.latestVersionName)
+        val body = buildString {
+            append("نسخه $versionFa کاربان در دسترس است.")
+            if (info.changelogFa.isNotBlank()) {
+                append(" ")
+                append(info.changelogFa)
+            }
+        }
+        showNotification(
+            context = context,
+            notificationId = NOTIF_ID_APP_UPDATE,
+            channelId = CHANNEL_UPDATES,
+            title = "به‌روزرسانی جدید کاربان رسید",
+            body = body,
+        )
+        return true
     }
 
     fun hasNotificationPermission(context: Context): Boolean {

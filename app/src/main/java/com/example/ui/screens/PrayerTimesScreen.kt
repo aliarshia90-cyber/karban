@@ -69,11 +69,13 @@ import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.PrayerCalculationMethod
 import com.example.domain.model.PrayerKey
 import com.example.domain.model.PrayerSettings
 import com.example.domain.prayer.PRESET_PRAYER_CITIES
+import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
 import com.example.ui.theme.SemanticColors
@@ -86,6 +88,8 @@ fun PrayerTimesScreen(
     dateFormat: JalaliDateFormat,
     prayerTimes: DailyPrayerTimes?,
     settings: PrayerSettings,
+    collapsedCards: Set<String>,
+    onToggleCardCollapsed: (String) -> Unit,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onUpdateSettings: ((PrayerSettings) -> PrayerSettings) -> Unit,
@@ -316,18 +320,23 @@ fun PrayerTimesScreen(
                     }
                 }
 
-                // Adhan Toggles Card
+                // Adhan Toggles Card (Collapsible, default collapsed)
                 item {
-                    Surface(
-                        color = colors.surface,
-                        shape = RoundedCornerShape(appearance.cardCorner),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
+                    val activePrayersCount = PrayerKey.entries.count { settings.isPrayerKeyEnabled(it) }
+                    CollapsibleSectionCard(
+                        cardId = CardCollapseIds.PRAYER_ADHAN_SETTINGS,
+                        title = "تنظیمات اعلان اوقات شرعی و اذان",
+                        subtitle = "اعلان‌های اذان، صدای هشدار و بلندی صدا",
+                        collapsedSummary = if (settings.adhanMasterEnabled) {
+                            "فعال (${PersianFormatters.toPersianDigits(activePrayersCount)} نوبت)"
+                        } else {
+                            "غیرفعال • برای تنظیم ضربه بزنید"
+                        },
+                        icon = Icons.Filled.NotificationsActive,
+                        isExpanded = CardCollapseIds.PRAYER_ADHAN_SETTINGS !in collapsedCards,
+                        onToggle = { onToggleCardCollapsed(CardCollapseIds.PRAYER_ADHAN_SETTINGS) },
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -509,93 +518,74 @@ fun PrayerTimesScreen(
                     }
                 }
 
-                // City Selection Card
+                // City Selection Card (Collapsible, default collapsed)
                 item {
-                    Surface(
-                        color = colors.surface,
-                        shape = RoundedCornerShape(appearance.cardCorner),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                    CollapsibleSectionCard(
+                        cardId = CardCollapseIds.PRAYER_CITY_SELECTION,
+                        title = "انتخاب شهر و مختصات",
+                        subtitle = "تنظیم افق شرعی بر اساس شهرهای ایران یا مختصات دلخواه",
+                        collapsedSummary = settings.cityName,
+                        icon = Icons.Filled.LocationOn,
+                        trailingAction = {
+                            TextButton(
+                                onClick = { showCustomCityDialog = true },
+                                modifier = Modifier.testTag("custom_city_coords_button"),
                             ) {
-                                Text(
-                                    text = "انتخاب شهر",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.onSurface,
-                                )
-                                TextButton(
-                                    onClick = { showCustomCityDialog = true },
-                                    modifier = Modifier.testTag("custom_city_coords_button"),
-                                ) {
-                                    Text("مختصات دلخواه", color = colors.primary, fontWeight = FontWeight.SemiBold)
-                                }
+                                Text("مختصات دلخواه", color = colors.primary, fontWeight = FontWeight.SemiBold)
                             }
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                PRESET_PRAYER_CITIES.forEach { city ->
-                                    val active = settings.cityId == city.id
-                                    Surface(
-                                        color = if (active) colors.primaryContainer else colors.surfaceVariant,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = if (active) BorderStroke(1.dp, colors.primary) else null,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                onUpdateSettings { prev ->
-                                                    prev.copy(
-                                                        cityId = city.id,
-                                                        cityName = city.fullNameFa,
-                                                        latitude = city.latitude,
-                                                        longitude = city.longitude,
-                                                    )
-                                                }
+                        },
+                        isExpanded = CardCollapseIds.PRAYER_CITY_SELECTION !in collapsedCards,
+                        onToggle = { onToggleCardCollapsed(CardCollapseIds.PRAYER_CITY_SELECTION) },
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PRESET_PRAYER_CITIES.forEach { city ->
+                                val active = settings.cityId == city.id
+                                Surface(
+                                    color = if (active) colors.primaryContainer else colors.surfaceVariant,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = if (active) BorderStroke(1.dp, colors.primary) else null,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onUpdateSettings { prev ->
+                                                prev.copy(
+                                                    cityId = city.id,
+                                                    cityName = city.fullNameFa,
+                                                    latitude = city.latitude,
+                                                    longitude = city.longitude,
+                                                )
                                             }
-                                            .testTag("prayer_city_${city.id}"),
-                                    ) {
-                                        Text(
-                                            text = city.nameFa,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (active) colors.onPrimaryContainer else colors.onSurface,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                        )
-                                    }
+                                        }
+                                        .testTag("prayer_city_${city.id}"),
+                                ) {
+                                    Text(
+                                        text = city.nameFa,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                // Calculation Method Selection
+                // Calculation Method Selection (Collapsible, default collapsed)
                 item {
-                    Surface(
-                        color = colors.surface,
-                        shape = RoundedCornerShape(appearance.cardCorner),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
+                    CollapsibleSectionCard(
+                        cardId = CardCollapseIds.PRAYER_CALCULATION_METHOD,
+                        title = "روش محاسبه اوقات شرعی",
+                        subtitle = "تعیین فرمول زاویه فجر و مغرب",
+                        collapsedSummary = settings.method.titleFa,
+                        icon = Icons.Filled.WbTwilight,
+                        isExpanded = CardCollapseIds.PRAYER_CALCULATION_METHOD !in collapsedCards,
+                        onToggle = { onToggleCardCollapsed(CardCollapseIds.PRAYER_CALCULATION_METHOD) },
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "روش محاسبه اوقات شرعی",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.onSurface,
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             PrayerCalculationMethod.entries.forEach { method ->
                                 val selected = settings.method == method
                                 Row(

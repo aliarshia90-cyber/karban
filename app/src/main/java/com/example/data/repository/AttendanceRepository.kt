@@ -13,6 +13,7 @@ import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.PrayerSettings
 import com.example.domain.model.ProEntitlement
+import com.example.domain.model.RatingPromptState
 import com.example.domain.model.RecordType
 import com.example.domain.model.WorkSettings
 import com.example.domain.prayer.PrayerTimesCalculator
@@ -39,6 +40,7 @@ class AttendanceRepository(context: Context) {
     val proEntitlementFlow: Flow<ProEntitlement> = prefs.proEntitlementFlow
     val proPreviewConsumedFlow: Flow<Boolean> = prefs.proPreviewConsumedFlow
     val collapsedCardsFlow: Flow<Set<String>> = prefs.collapsedCardsFlow
+    val ratingStateFlow: Flow<RatingPromptState> = prefs.ratingStateFlow
     val debugProOverrideFlow: Flow<Boolean> = prefs.debugProOverrideFlow
 
     suspend fun getAllRecords(): List<AttendanceRecord> =
@@ -110,11 +112,30 @@ class AttendanceRepository(context: Context) {
     suspend fun consumeFirstLaunchProPreviewIfEligible(): Boolean =
         prefs.consumeFirstLaunchProPreviewIfEligible()
 
+    suspend fun ensureCollapsedByDefaultMigration(): Set<String> =
+        prefs.ensureCollapsedByDefaultMigration()
+
     suspend fun toggleCardCollapsed(cardId: String): Set<String> =
         prefs.toggleCardCollapsed(cardId)
 
     suspend fun setCardCollapsed(cardId: String, collapsed: Boolean): Set<String> =
         prefs.setCardCollapsed(cardId, collapsed)
+
+    suspend fun getRatingState(): RatingPromptState = prefs.getRatingState()
+
+    suspend fun saveRatingState(state: RatingPromptState): RatingPromptState =
+        prefs.saveRatingState(state)
+
+    suspend fun recordAppLaunch(nowMillis: Long = System.currentTimeMillis()): RatingPromptState =
+        prefs.recordAppLaunch(nowMillis)
+
+    suspend fun snoozeRatingPrompt(
+        nowMillis: Long = System.currentTimeMillis(),
+        suppressForever: Boolean = false,
+    ): RatingPromptState = prefs.snoozeRatingPrompt(nowMillis, suppressForever)
+
+    suspend fun markRatingSubmitted(suppressForever: Boolean = true): RatingPromptState =
+        prefs.markRatingSubmitted(suppressForever)
 
     suspend fun setDebugProOverride(enabled: Boolean) {
         prefs.setDebugProOverride(enabled)

@@ -156,6 +156,26 @@ object CardCollapseIds {
     const val REPORTS_ANALYTICS = "reports_analytics"
     const val REPORTS_AGGREGATE = "reports_aggregate"
     const val REPORTS_RECORDS = "reports_records"
+
+    const val PRAYER_ADHAN_SETTINGS = "prayer_adhan_settings"
+    const val PRAYER_CITY_SELECTION = "prayer_city_selection"
+    const val PRAYER_CALCULATION_METHOD = "prayer_calculation_method"
+
+    val ALL_DEFAULT_COLLAPSED: Set<String> = setOf(
+        DASHBOARD_PRO_ANALYTICS,
+        DASHBOARD_PRAYER_TIMES,
+        DASHBOARD_MONTHLY_KPIS,
+        DASHBOARD_RECENT_RECORDS,
+        CALENDAR_GRID,
+        CALENDAR_SELECTED_DAY,
+        REPORTS_ACTIONS,
+        REPORTS_ANALYTICS,
+        REPORTS_AGGREGATE,
+        REPORTS_RECORDS,
+        PRAYER_ADHAN_SETTINGS,
+        PRAYER_CITY_SELECTION,
+        PRAYER_CALCULATION_METHOD,
+    )
 }
 
 @Serializable
@@ -239,7 +259,41 @@ data class AppLockSettings(
 data class UpdateSettings(
     val lastCheckMillis: Long = 0L,
     val dismissedVersionCode: Int = 0,
+    val lastNotifiedVersionCode: Int = 0,
 )
+
+@Serializable
+data class RatingPromptState(
+    val launchCount: Int = 0,
+    val firstSeenMillis: Long = 0L,
+    val permanentlySuppressed: Boolean = false,
+    val hasSubmittedOrOpenedStore: Boolean = false,
+    val snoozedUntilMillis: Long = 0L,
+)
+
+object BazaarRatingPolicy {
+    const val MIN_LAUNCHES_WITH_DAYS = 4
+    const val MIN_ELAPSED_DAYS = 2L
+    const val MIN_LAUNCHES_FAST_FALLBACK = 6
+    const val SNOOZE_DURATION_MILLIS = 7L * 24L * 60L * 60L * 1000L
+    private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+
+    fun shouldShowPrompt(
+        state: RatingPromptState,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (state.permanentlySuppressed || state.hasSubmittedOrOpenedStore) return false
+        if (state.launchCount <= 1) return false
+        if (state.snoozedUntilMillis > 0L && nowMillis < state.snoozedUntilMillis) return false
+        val elapsedDays = if (state.firstSeenMillis > 0L && nowMillis >= state.firstSeenMillis) {
+            (nowMillis - state.firstSeenMillis) / DAY_MILLIS
+        } else {
+            0L
+        }
+        return (state.launchCount >= MIN_LAUNCHES_WITH_DAYS && elapsedDays >= MIN_ELAPSED_DAYS) ||
+            state.launchCount >= MIN_LAUNCHES_FAST_FALLBACK
+    }
+}
 
 @Serializable
 enum class PrayerCalculationMethod(
@@ -353,7 +407,7 @@ enum class OvertimeRule(val titleFa: String, val descriptionFa: String) {
 @Serializable
 data class AudioSettings(
     val ambientEnabled: Boolean = false,
-    val ambientVolume: Float = 0.35f,
+    val ambientVolume: Float = 0.25f,
     val sfxEnabled: Boolean = true,
     val clickSfxEnabled: Boolean = true,
     val successSfxEnabled: Boolean = true,

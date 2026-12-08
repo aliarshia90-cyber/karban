@@ -71,35 +71,50 @@ object UpdateChecker {
         return true
     }
 
+    fun shouldSendUpdateNotification(
+        remoteInfo: RemoteUpdateInfo,
+        currentVersionCode: Int,
+        lastNotifiedVersionCode: Int,
+    ): Boolean {
+        return remoteInfo.latestVersionCode > currentVersionCode &&
+            remoteInfo.latestVersionCode > lastNotifiedVersionCode
+    }
+
     suspend fun checkForUpdates(
         currentVersionCode: Int = APP_VERSION_CODE,
         lastCheckMillis: Long = 0L,
         dismissedVersionCode: Int = 0,
         forceManualCheck: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis(),
+        payloadFetcher: (suspend () -> String?)? = null,
     ): UpdateCheckResult {
-        if (updateJsonUrl.isEmpty()) {
+        if (payloadFetcher == null && updateJsonUrl.isEmpty()) {
             return UpdateCheckResult.Disabled
         }
 
-        val now = System.currentTimeMillis()
-        if (!forceManualCheck && lastCheckMillis > 0L && now - lastCheckMillis < AUTO_CHECK_INTERVAL_MILLIS) {
+        if (!forceManualCheck && lastCheckMillis > 0L && nowMillis - lastCheckMillis < AUTO_CHECK_INTERVAL_MILLIS) {
             return UpdateCheckResult.SkippedCooldown
         }
 
         return withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
-                connection = (URL(updateJsonUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    useCaches = false
-                    requestMethod = "GET"
+                val text = if (payloadFetcher != null) {
+                    payloadFetcher()
+                        ?: return@withContext UpdateCheckResult.Failed("بررسی نسخه جدید ممکن نشد.")
+                } else {
+                    connection = (URL(updateJsonUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        useCaches = false
+                        requestMethod = "GET"
+                    }
+                    val code = connection.responseCode
+                    if (code !in 200..299) {
+                        return@withContext UpdateCheckResult.Failed("پاسخ سرور نامعتبر بود (کد $code).")
+                    }
+                    connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 }
-                val code = connection.responseCode
-                if (code !in 200..299) {
-                    return@withContext UpdateCheckResult.Failed("پاسخ سرور نامعتبر بود (کد $code).")
-                }
-                val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val parsed = parseUpdatePayload(text)
                     ?: return@withContext UpdateCheckResult.Failed("ساختار اطلاعات به‌روزرسانی معتبر نیست.")
                 if (isNewerVersion(parsed, currentVersionCode, dismissedVersionCode, forceManualCheck)) {

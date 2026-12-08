@@ -93,6 +93,7 @@ import com.example.domain.model.ThemeMode
 import com.example.notifications.KarbanAlarmScheduler
 import com.example.security.BiometricLockHelper
 import com.example.ui.components.AppLockGate
+import com.example.ui.components.BazaarRatingDialog
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CalendarScreen
@@ -168,6 +169,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
     val isAmbientPlaying by viewModel.isAmbientPlaying.collectAsStateWithLifecycle()
     val billingState by viewModel.billingUiState.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+    val shouldShowRatingPrompt by viewModel.shouldShowRatingPrompt.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
     val showSplashIntro by viewModel.showSplashIntro.collectAsStateWithLifecycle()
@@ -182,6 +184,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
     var editorSession by remember { mutableStateOf<EditorSession?>(null) }
     var showThemeMenu by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
+    var showUpdateDetailsDialog by remember { mutableStateOf(false) }
 
     var hasNotificationPermission by remember {
         mutableStateOf(KarbanAlarmScheduler.hasNotificationPermission(context))
@@ -209,9 +212,37 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
             viewModel.audioManager.playSuccess()
             viewModel.showSnackbar("مجوز نمایش اعلان اندروید فعال شد.")
             KarbanAlarmScheduler.rescheduleAll(context, settings, customAlarms, isProUnlocked)
+            viewModel.onNotificationPermissionUpdated()
         } else {
             viewModel.audioManager.playWarning()
             viewModel.showSnackbar("مجوز اعلان رد شد؛ می‌توانید از تنظیمات سیستم آن را فعال کنید.")
+        }
+    }
+
+    val openBazaarListing: (Boolean) -> Unit = { isRatingIntent ->
+        val configuredUrl = UpdateChecker.bazaarStoreUrl
+        val bazaarScheme = "bazaar://details?id=${context.packageName}"
+        val launched = when {
+            configuredUrl.isNotBlank() -> {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(configuredUrl))
+                runCatching { context.startActivity(intent) }.isSuccess
+            }
+            else -> {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(bazaarScheme)).apply {
+                    setPackage("com.farsitel.bazaar")
+                }
+                val resolvable = intent.resolveActivity(context.packageManager) != null
+                resolvable && runCatching { context.startActivity(intent) }.isSuccess
+            }
+        }
+        if (!launched) {
+            viewModel.showSnackbar(
+                if (isRatingIntent) {
+                    "لینک کافه‌بازار تنظیم نشده یا برنامه بازار نصب نیست."
+                } else {
+                    "برای دریافت نسخه جدید، کافه‌بازار روی دستگاه نصب نیست یا لینک انتشار تنظیم نشده است."
+                }
+            )
         }
     }
 
@@ -378,6 +409,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                 dateFormat = settings.dateFormat,
                 prayerTimes = todayPrayerTimes,
                 settings = settings.prayer,
+                collapsedCards = collapsedCards,
+                onToggleCardCollapsed = { cardId ->
+                    viewModel.audioManager.playClick()
+                    viewModel.toggleCardCollapsed(cardId)
+                },
                 hasNotificationPermission = hasNotificationPermission,
                 onRequestNotificationPermission = requestNotificationPermission,
                 onUpdateSettings = { transform ->
@@ -472,49 +508,76 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
         )
     }
 
-    availableUpdate?.let { update ->
-        AlertDialog(
-            onDismissRequest = {
-                if (!update.forceUpdate) viewModel.dismissUpdateDialog()
-            },
-            containerColor = colors.surface,
-            titleContentColor = colors.onSurface,
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Text(
-                    text = "نسخه جدید کاربان منتشر شد (${PersianFormatters.toPersianDigits(update.latestVersionName)})",
-                    fontWeight = FontWeight.Bold,
-                )
-            },
-            text = {
-                Text(
-                    text = update.changelogFa.ifBlank { "بهبودهای عملکردی و امکانات جدید در این نسخه اضافه شده است." },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                if (UpdateChecker.isBazaarStoreLinkConfigured) {
+    if (showUpdateDetailsDialog) {
+        availableUpdate?.let { update ->
+            AlertDialog(
+                onDismissRequest = {
+                    showUpdateDetailsDialog = false
+                    if (!update.forceUpdate) viewModel.dismissUpdateDialog()
+                },
+                containerColor = colors.surface,
+                titleContentColor = colors.onSurface,
+                shape = RoundedCornerShape(24.dp),
+                title = {
+                    Text(
+                        text = "نسخه جدید کاربان (${PersianFormatters.toPersianDigits(update.latestVersionName)})",
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                text = {
+                    Text(
+                        text = update.changelogFa.ifBlank { "بهبودهای عملکردی و امکانات جدید در این نسخه اضافه شده است." },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                },
+                confirmButton = {
                     Button(
                         onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.bazaarStoreUrl)),
-                                )
-                            }
+                            showUpdateDetailsDialog = false
+                            openBazaarListing(false)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
                     ) {
-                        Text("دریافت نسخه جدید", fontWeight = FontWeight.Bold)
+                        Text("به‌روزرسانی در بازار", fontWeight = FontWeight.Bold)
                     }
-                }
+                },
+                dismissButton = {
+                    if (!update.forceUpdate) {
+                        TextButton(
+                            onClick = {
+                                showUpdateDetailsDialog = false
+                                viewModel.dismissUpdateDialog()
+                            },
+                        ) {
+                            Text("بعداً", color = colors.primary)
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    val isIdleForRatingPrompt = shouldShowRatingPrompt &&
+        currentTab == KarbanTab.DASHBOARD &&
+        secondaryRoute == SecondaryRoute.NONE &&
+        editorSession == null &&
+        pendingRestorePayload == null &&
+        pendingImportPreview == null &&
+        !showUpdateDetailsDialog &&
+        !isAppLocked &&
+        !showSplashIntro
+
+    if (isIdleForRatingPrompt) {
+        BazaarRatingDialog(
+            onSubmitInBazaar = { _, suppressForever ->
+                viewModel.audioManager.playSuccess()
+                viewModel.submitBazaarRating(suppressForever = suppressForever)
+                openBazaarListing(true)
             },
-            dismissButton = {
-                if (!update.forceUpdate) {
-                    TextButton(onClick = viewModel::dismissUpdateDialog) {
-                        Text("بعداً", color = colors.primary)
-                    }
-                }
+            onDismissLater = { suppressForever ->
+                viewModel.audioManager.playClick()
+                viewModel.dismissRatingLater(suppressForever = suppressForever)
             },
         )
     }
@@ -597,8 +660,12 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                         }
                         IconButton(
                             onClick = {
+                                val nextEnabled = !settings.audio.ambientEnabled
                                 viewModel.audioManager.playClick()
                                 viewModel.toggleAmbientAudio()
+                                viewModel.showSnackbar(
+                                    if (nextEnabled) "موسیقی آرام پس‌زمینه روشن شد." else "موسیقی پس‌زمینه خاموش شد."
+                                )
                             },
                             modifier = Modifier.testTag("topbar_audio_toggle"),
                         ) {
@@ -819,6 +886,19 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             uiState = dashboardUiState,
                             proStatus = proAccessStatus,
                             collapsedCards = collapsedCards,
+                            availableUpdate = availableUpdate,
+                            onUpdateBazaarClick = {
+                                viewModel.audioManager.playClick()
+                                if (UpdateChecker.isBazaarStoreLinkConfigured) {
+                                    openBazaarListing(false)
+                                } else {
+                                    showUpdateDetailsDialog = true
+                                }
+                            },
+                            onDismissUpdateBanner = {
+                                viewModel.audioManager.playClick()
+                                viewModel.dismissUpdateDialog()
+                            },
                             onToggleCardCollapsed = { cardId ->
                                 viewModel.audioManager.playClick()
                                 viewModel.toggleCardCollapsed(cardId)

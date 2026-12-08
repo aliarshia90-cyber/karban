@@ -22,10 +22,13 @@ import androidx.room.Transaction
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.model.AlertSoundOption
 import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.BazaarRatingPolicy
+import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.ProEntitlement
+import com.example.domain.model.RatingPromptState
 import com.example.domain.model.RecordType
 import com.example.domain.model.WorkSettings
 import kotlinx.coroutines.flow.Flow
@@ -296,6 +299,8 @@ class KarbanPreferencesStore(context: Context) {
         val PRAYER_CACHE_JSON = stringPreferencesKey("karban_prayer_cache_json_v1")
         val PRO_PREVIEW_CONSUMED = booleanPreferencesKey("pro_preview_consumed")
         val COLLAPSED_CARDS = stringSetPreferencesKey("karban_collapsed_cards_v1")
+        val COLLAPSED_DEFAULT_MIGRATED_V2 = booleanPreferencesKey("karban_collapsed_default_migrated_v2")
+        val RATING_STATE_JSON = stringPreferencesKey("karban_rating_prompt_state_v1")
         val DEBUG_PRO_OVERRIDE = booleanPreferencesKey("debug_pro_override_v1")
     }
 
@@ -312,7 +317,16 @@ class KarbanPreferencesStore(context: Context) {
     }
 
     val collapsedCardsFlow: Flow<Set<String>> = appContext.karbanDataStore.data.map { prefs ->
-        prefs[Keys.COLLAPSED_CARDS] ?: emptySet()
+        val migrated = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
+        if (!migrated) {
+            CardCollapseIds.ALL_DEFAULT_COLLAPSED
+        } else {
+            prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
+        }
+    }
+
+    val ratingStateFlow: Flow<RatingPromptState> = appContext.karbanDataStore.data.map { prefs ->
+        decodeRatingState(prefs[Keys.RATING_STATE_JSON])
     }
 
     val debugProOverrideFlow: Flow<Boolean> = appContext.karbanDataStore.data.map { prefs ->
@@ -331,22 +345,111 @@ class KarbanPreferencesStore(context: Context) {
         return grantedThisSession
     }
 
-    suspend fun toggleCardCollapsed(cardId: String): Set<String> {
-        var updated: Set<String> = emptySet()
+    suspend fun ensureCollapsedByDefaultMigration(): Set<String> {
+        var result: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
         appContext.karbanDataStore.edit { prefs ->
-            val current = prefs[Keys.COLLAPSED_CARDS] ?: emptySet()
+            val migrated = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
+            if (!migrated) {
+                prefs[Keys.COLLAPSED_CARDS] = CardCollapseIds.ALL_DEFAULT_COLLAPSED
+                prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
+                result = CardCollapseIds.ALL_DEFAULT_COLLAPSED
+            } else {
+                val existing = prefs[Keys.COLLAPSED_CARDS]
+                if (existing == null) {
+                    prefs[Keys.COLLAPSED_CARDS] = CardCollapseIds.ALL_DEFAULT_COLLAPSED
+                    result = CardCollapseIds.ALL_DEFAULT_COLLAPSED
+                } else {
+                    result = existing
+                }
+            }
+        }
+        return result
+    }
+
+    suspend fun toggleCardCollapsed(cardId: String): Set<String> {
+        var updated: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
+        appContext.karbanDataStore.edit { prefs ->
+            val migrated = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
+            val current = if (!migrated) {
+                CardCollapseIds.ALL_DEFAULT_COLLAPSED
+            } else {
+                prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
+            }
             updated = if (cardId in current) current - cardId else current + cardId
             prefs[Keys.COLLAPSED_CARDS] = updated
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
         }
         return updated
     }
 
     suspend fun setCardCollapsed(cardId: String, collapsed: Boolean): Set<String> {
-        var updated: Set<String> = emptySet()
+        var updated: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
         appContext.karbanDataStore.edit { prefs ->
-            val current = prefs[Keys.COLLAPSED_CARDS] ?: emptySet()
+            val migrated = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
+            val current = if (!migrated) {
+                CardCollapseIds.ALL_DEFAULT_COLLAPSED
+            } else {
+                prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
+            }
             updated = if (collapsed) current + cardId else current - cardId
             prefs[Keys.COLLAPSED_CARDS] = updated
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
+        }
+        return updated
+    }
+
+    suspend fun getRatingState(): RatingPromptState = ratingStateFlow.first()
+
+    suspend fun saveRatingState(state: RatingPromptState): RatingPromptState {
+        appContext.karbanDataStore.edit { prefs ->
+            prefs[Keys.RATING_STATE_JSON] = json.encodeToString(RatingPromptState.serializer(), state)
+        }
+        return state
+    }
+
+    suspend fun recordAppLaunch(nowMillis: Long = System.currentTimeMillis()): RatingPromptState {
+        var updated = RatingPromptState()
+        appContext.karbanDataStore.edit { prefs ->
+            val current = decodeRatingState(prefs[Keys.RATING_STATE_JSON])
+            val firstSeen = if (current.firstSeenMillis > 0L) current.firstSeenMillis else nowMillis
+            updated = current.copy(
+                launchCount = current.launchCount + 1,
+                firstSeenMillis = firstSeen,
+            )
+            prefs[Keys.RATING_STATE_JSON] = json.encodeToString(RatingPromptState.serializer(), updated)
+        }
+        return updated
+    }
+
+    suspend fun snoozeRatingPrompt(
+        nowMillis: Long = System.currentTimeMillis(),
+        suppressForever: Boolean = false,
+    ): RatingPromptState {
+        var updated = RatingPromptState()
+        appContext.karbanDataStore.edit { prefs ->
+            val current = decodeRatingState(prefs[Keys.RATING_STATE_JSON])
+            updated = current.copy(
+                permanentlySuppressed = current.permanentlySuppressed || suppressForever,
+                snoozedUntilMillis = if (suppressForever) {
+                    current.snoozedUntilMillis
+                } else {
+                    nowMillis + BazaarRatingPolicy.SNOOZE_DURATION_MILLIS
+                },
+            )
+            prefs[Keys.RATING_STATE_JSON] = json.encodeToString(RatingPromptState.serializer(), updated)
+        }
+        return updated
+    }
+
+    suspend fun markRatingSubmitted(suppressForever: Boolean = true): RatingPromptState {
+        var updated = RatingPromptState()
+        appContext.karbanDataStore.edit { prefs ->
+            val current = decodeRatingState(prefs[Keys.RATING_STATE_JSON])
+            updated = current.copy(
+                hasSubmittedOrOpenedStore = true,
+                permanentlySuppressed = current.permanentlySuppressed || suppressForever,
+            )
+            prefs[Keys.RATING_STATE_JSON] = json.encodeToString(RatingPromptState.serializer(), updated)
         }
         return updated
     }
@@ -355,6 +458,13 @@ class KarbanPreferencesStore(context: Context) {
         if (!BuildConfig.DEBUG) return
         appContext.karbanDataStore.edit { prefs ->
             prefs[Keys.DEBUG_PRO_OVERRIDE] = enabled
+        }
+    }
+
+    internal suspend fun seedLegacyPreV2CollapsedCardsForTest(cards: Set<String>) {
+        appContext.karbanDataStore.edit { prefs ->
+            prefs[Keys.COLLAPSED_CARDS] = cards
+            prefs.remove(Keys.COLLAPSED_DEFAULT_MIGRATED_V2)
         }
     }
 
@@ -427,5 +537,12 @@ class KarbanPreferencesStore(context: Context) {
         return runCatching {
             json.decodeFromString(ProEntitlement.serializer(), raw)
         }.getOrDefault(ProEntitlement())
+    }
+
+    private fun decodeRatingState(raw: String?): RatingPromptState {
+        if (raw.isNullOrBlank()) return RatingPromptState()
+        return runCatching {
+            json.decodeFromString(RatingPromptState.serializer(), raw)
+        }.getOrDefault(RatingPromptState())
     }
 }

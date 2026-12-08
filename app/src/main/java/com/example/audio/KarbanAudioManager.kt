@@ -129,7 +129,7 @@ class KarbanAudioManager(context: Context) {
             return
         }
 
-        val vol = perceptualVolume(settings.ambientVolume) * 0.55f
+        val vol = perceptualVolume(settings.ambientVolume) * 0.42f
         val targetSource = effectiveSourceKey(settings, isProUnlocked)
 
         val current = ambientPlayer

@@ -13,15 +13,22 @@ android {
         applicationId = "com.aistudio.karban.hrxmpq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
 
         val playProProductId = (project.findProperty("KARBAN_PLAY_PRO_PRODUCT_ID") as? String)
             ?.trim()
             ?: ""
+        val updateJsonUrl = (project.findProperty("KARBAN_UPDATE_JSON_URL") as? String)
+            ?.trim()
+            ?.ifEmpty { null }
+            ?: "https://raw.githubusercontent.com/aliarshia90-cyber/karban/main/update.json"
+        val bazaarAppUrl = (project.findProperty("KARBAN_BAZAAR_APP_URL") as? String)
+            ?.trim()
+            ?: ""
         buildConfigField("String", "KARBAN_PLAY_PRO_PRODUCT_ID", "\"$playProProductId\"")
-        buildConfigField("String", "KARBAN_UPDATE_JSON_URL", "\"\"")
-        buildConfigField("String", "KARBAN_BAZAAR_APP_URL", "\"\"")
+        buildConfigField("String", "KARBAN_UPDATE_JSON_URL", "\"$updateJsonUrl\"")
+        buildConfigField("String", "KARBAN_BAZAAR_APP_URL", "\"$bazaarAppUrl\"")
     }
 
     signingConfigs {
@@ -58,6 +65,9 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "1536m"
+        }
     }
 }
 

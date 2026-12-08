@@ -76,6 +76,7 @@ import com.example.ui.components.AttendanceRecordCard
 import com.example.ui.components.ChartBarEntry
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.InAppUpdateBanner
 import com.example.ui.components.OneTimeProPreviewBanner
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProFeatureLockedCard
@@ -83,6 +84,7 @@ import com.example.ui.components.WorkTrendBarChart
 import com.example.ui.state.DashboardUiState
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
+import com.example.update.RemoteUpdateInfo
 import kotlin.math.roundToInt
 
 private data class DashboardKpiItem(
@@ -99,6 +101,9 @@ fun DashboardScreen(
     uiState: DashboardUiState,
     proStatus: ProAccessStatus,
     collapsedCards: Set<String>,
+    availableUpdate: RemoteUpdateInfo? = null,
+    onUpdateBazaarClick: () -> Unit = {},
+    onDismissUpdateBanner: () -> Unit = {},
     onToggleCardCollapsed: (String) -> Unit,
     onQuickAddAttendance: (JalaliDate) -> Unit,
     onQuickAddLeave: (JalaliDate) -> Unit,
@@ -422,6 +427,16 @@ fun DashboardScreen(
             }
         }
 
+        if (availableUpdate != null) {
+            item {
+                InAppUpdateBanner(
+                    updateInfo = availableUpdate,
+                    onUpdateClick = onUpdateBazaarClick,
+                    onDismiss = onDismissUpdateBanner,
+                )
+            }
+        }
+
         if (proStatus.accessSource == ProAccessSource.ONE_TIME_PREVIEW) {
             item {
                 OneTimeProPreviewBanner(onUpgradeClick = onOpenProUpgrade)
@@ -530,7 +545,10 @@ fun DashboardScreen(
                     collapsedSummary = "صبح ${PersianFormatters.formatTimeOfDay(prayerTimes.fajrMinutes)} • ظهر ${PersianFormatters.formatTimeOfDay(prayerTimes.dhuhrMinutes)} • مغرب ${PersianFormatters.formatTimeOfDay(prayerTimes.maghribMinutes)}",
                     icon = Icons.Filled.AccountBalance,
                     trailingAction = {
-                        TextButton(onClick = onOpenPrayerTimes) {
+                        TextButton(
+                            onClick = onOpenPrayerTimes,
+                            modifier = Modifier.testTag("dashboard_open_prayer_times_button"),
+                        ) {
                             Text(
                                 text = "تنظیمات",
                                 style = MaterialTheme.typography.labelMedium,
@@ -657,6 +675,31 @@ fun DashboardScreen(
                             }
                         }
                     }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "نمودار خلاصه هفتگی $monthTitle",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                    )
+                    WorkTrendBarChart(
+                        entries = weeklyBreakdown.mapIndexed { idx, w ->
+                            ChartBarEntry(
+                                label = "هفته ${idx + 1}",
+                                primaryMinutes = w.totalWorkMinutes,
+                            )
+                        },
+                        primaryColor = colors.chartWork,
+                        secondaryColor = colors.chartOvertime,
+                        primaryLegend = "کارکرد هفتگی",
+                        secondaryLegend = "اضافه‌کاری",
+                        isProUnlocked = false,
+                        testTagPrefix = "dashboard_free_chart",
+                    )
                 }
             }
         }

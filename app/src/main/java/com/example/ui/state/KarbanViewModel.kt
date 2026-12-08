@@ -23,6 +23,8 @@ import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.AudioSettings
+import com.example.domain.model.BazaarRatingPolicy
+import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
@@ -32,6 +34,7 @@ import com.example.domain.model.OvertimeRule
 import com.example.domain.model.PrayerSettings
 import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProEntitlement
+import com.example.domain.model.RatingPromptState
 import com.example.domain.model.ReminderSettings
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
@@ -145,7 +148,13 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
     val collapsedCards: StateFlow<Set<String>> = repository.collapsedCardsFlow.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        emptySet(),
+        CardCollapseIds.ALL_DEFAULT_COLLAPSED,
+    )
+
+    val ratingState: StateFlow<RatingPromptState> = repository.ratingStateFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        RatingPromptState(),
     )
 
     val records: StateFlow<List<AttendanceRecord>> = repository.recordsFlow.stateIn(
@@ -191,6 +200,14 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _availableUpdate = MutableStateFlow<RemoteUpdateInfo?>(null)
     val availableUpdate: StateFlow<RemoteUpdateInfo?> = _availableUpdate.asStateFlow()
+
+    private val _ratingDismissedThisSession = MutableStateFlow(false)
+    val shouldShowRatingPrompt: StateFlow<Boolean> = combine(
+        ratingState,
+        _ratingDismissedThisSession,
+    ) { state, dismissedThisSession ->
+        !dismissedThisSession && BazaarRatingPolicy.shouldShowPrompt(state)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -307,6 +324,9 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
+            repository.ensureCollapsedByDefaultMigration()
+            repository.recordAppLaunch()
+
             val previewGranted = repository.consumeFirstLaunchProPreviewIfEligible()
             _isOneTimePreviewActive.value = previewGranted
 
@@ -323,6 +343,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
             _todayPrayerTimes.value = repository.getOrCalculatePrayerTimes(_today.value, s.prayer)
             _isInitialized.value = true
             billingManager.startAndRefresh()
+            checkForUpdatesIfDue(forceManualCheck = false)
         }
 
         // Sync audio settings
@@ -377,6 +398,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
             ) {
                 _isAppLocked.value = true
             }
+            checkForUpdatesIfDue(forceManualCheck = false)
         }
     }
 
@@ -816,21 +838,92 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun checkForUpdatesManually() {
+        checkForUpdatesIfDue(forceManualCheck = true)
+    }
+
+    fun checkForUpdatesIfDue(
+        forceManualCheck: Boolean = false,
+        payloadFetcher: (suspend () -> String?)? = null,
+    ) {
         viewModelScope.launch {
-            val res = UpdateChecker.checkForUpdates(forceManualCheck = true)
-            repository.updateSettings {
-                it.copy(updateState = it.updateState.copy(lastCheckMillis = System.currentTimeMillis()))
-            }
-            when (res) {
-                is UpdateCheckResult.Disabled ->
+            val currentSettings = repository.getSettings()
+            val res = UpdateChecker.checkForUpdates(
+                lastCheckMillis = currentSettings.updateState.lastCheckMillis,
+                dismissedVersionCode = currentSettings.updateState.dismissedVersionCode,
+                forceManualCheck = forceManualCheck,
+                payloadFetcher = payloadFetcher,
+            )
+            if (res is UpdateCheckResult.SkippedCooldown || res is UpdateCheckResult.Disabled) {
+                if (forceManualCheck && res is UpdateCheckResult.Disabled) {
                     showSnackbar("بررسی خودکار نسخه جدید هنوز به سرور انتشار متصل نشده است.")
-                is UpdateCheckResult.UpToDate ->
-                    showSnackbar("شما از آخرین نسخه کاربان استفاده می‌کنید.")
-                is UpdateCheckResult.UpdateAvailable ->
-                    _availableUpdate.value = res.info
-                is UpdateCheckResult.Failed ->
-                    showSnackbar(res.messageFa)
-                is UpdateCheckResult.SkippedCooldown -> Unit
+                }
+                return@launch
+            }
+
+            val now = System.currentTimeMillis()
+            if (res is UpdateCheckResult.UpdateAvailable) {
+                _availableUpdate.value = res.info
+                val shouldNotify = UpdateChecker.shouldSendUpdateNotification(
+                    remoteInfo = res.info,
+                    currentVersionCode = com.example.domain.model.APP_VERSION_CODE,
+                    lastNotifiedVersionCode = currentSettings.updateState.lastNotifiedVersionCode,
+                )
+                val notifiedNow = if (shouldNotify) {
+                    KarbanAlarmScheduler.notifyAppUpdateAvailable(appContext, res.info)
+                } else {
+                    false
+                }
+                repository.updateSettings { s ->
+                    s.copy(
+                        updateState = s.updateState.copy(
+                            lastCheckMillis = now,
+                            lastNotifiedVersionCode = if (notifiedNow) {
+                                maxOf(s.updateState.lastNotifiedVersionCode, res.info.latestVersionCode)
+                            } else {
+                                s.updateState.lastNotifiedVersionCode
+                            },
+                        )
+                    )
+                }
+            } else {
+                repository.updateSettings { s ->
+                    s.copy(updateState = s.updateState.copy(lastCheckMillis = now))
+                }
+                if (forceManualCheck) {
+                    when (res) {
+                        is UpdateCheckResult.UpToDate ->
+                            showSnackbar("شما از آخرین نسخه کاربان استفاده می‌کنید.")
+                        is UpdateCheckResult.Failed ->
+                            showSnackbar(res.messageFa)
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+
+    fun onNotificationPermissionUpdated() {
+        val upd = _availableUpdate.value ?: return
+        viewModelScope.launch {
+            val currentSettings = repository.getSettings()
+            if (UpdateChecker.shouldSendUpdateNotification(
+                    remoteInfo = upd,
+                    currentVersionCode = com.example.domain.model.APP_VERSION_CODE,
+                    lastNotifiedVersionCode = currentSettings.updateState.lastNotifiedVersionCode,
+                )
+            ) {
+                if (KarbanAlarmScheduler.notifyAppUpdateAvailable(appContext, upd)) {
+                    repository.updateSettings { s ->
+                        s.copy(
+                            updateState = s.updateState.copy(
+                                lastNotifiedVersionCode = maxOf(
+                                    s.updateState.lastNotifiedVersionCode,
+                                    upd.latestVersionCode,
+                                )
+                            )
+                        )
+                    }
+                }
             }
         }
     }
@@ -848,6 +941,20 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         _availableUpdate.value = null
+    }
+
+    fun dismissRatingLater(suppressForever: Boolean) {
+        _ratingDismissedThisSession.value = true
+        viewModelScope.launch {
+            repository.snoozeRatingPrompt(suppressForever = suppressForever)
+        }
+    }
+
+    fun submitBazaarRating(suppressForever: Boolean) {
+        _ratingDismissedThisSession.value = true
+        viewModelScope.launch {
+            repository.markRatingSubmitted(suppressForever = suppressForever)
+        }
     }
 
     override fun onCleared() {

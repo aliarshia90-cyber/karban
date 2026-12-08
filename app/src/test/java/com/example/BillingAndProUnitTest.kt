@@ -4,6 +4,8 @@ import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.Purchase
 import com.example.billing.PlayPurchaseEvaluation
 import com.example.billing.PlayPurchaseEvaluator
+import com.example.domain.model.BazaarRatingPolicy
+import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.ChartBarStyle
 import com.example.domain.model.ChartColorPalette
 import com.example.domain.model.ChartHeightMode
@@ -11,11 +13,15 @@ import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.ProAccessSource
 import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProEntitlement
+import com.example.domain.model.RatingPromptState
 import com.example.domain.model.WorkSettings
 import com.example.domain.pro.ProEntitlementVerifier
+import com.example.update.RemoteUpdateInfo
+import com.example.update.UpdateChecker
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -183,5 +189,93 @@ class BillingAndProUnitTest {
             json.encodeToString(WorkSettings.serializer(), custom),
         )
         assertEquals(custom.chartStyle, roundTrip.chartStyle)
+    }
+
+    @Test
+    fun bazaarRatingPolicyEnforcesLaunchCooldownAndSuppressionRules() {
+        val t0 = 1_750_000_000_000L
+        val threeDays = 3L * 24L * 60L * 60L * 1000L
+
+        assertFalse(
+            BazaarRatingPolicy.shouldShowPrompt(
+                RatingPromptState(launchCount = 1, firstSeenMillis = t0),
+                nowMillis = t0 + threeDays,
+            ),
+        )
+        assertFalse(
+            BazaarRatingPolicy.shouldShowPrompt(
+                RatingPromptState(launchCount = 3, firstSeenMillis = t0),
+                nowMillis = t0 + threeDays,
+            ),
+        )
+        assertTrue(
+            BazaarRatingPolicy.shouldShowPrompt(
+                RatingPromptState(launchCount = 4, firstSeenMillis = t0),
+                nowMillis = t0 + threeDays,
+            ),
+        )
+        assertTrue(
+            BazaarRatingPolicy.shouldShowPrompt(
+                RatingPromptState(launchCount = 6, firstSeenMillis = t0),
+                nowMillis = t0 + 10_000L,
+            ),
+        )
+        assertFalse(
+            BazaarRatingPolicy.shouldShowPrompt(
+                RatingPromptState(
+                    launchCount = 8,
+                    firstSeenMillis = t0,
+                    snoozedUntilMillis = t0 + threeDays,
+                ),
+                nowMillis = t0 + 1000L,
+            ),
+        )
+        assertFalse(
+            BazaarRatingPolicy.shouldShowPrompt(
+                RatingPromptState(launchCount = 10, firstSeenMillis = t0, permanentlySuppressed = true),
+                nowMillis = t0 + threeDays,
+            ),
+        )
+        assertFalse(
+            BazaarRatingPolicy.shouldShowPrompt(
+                RatingPromptState(launchCount = 10, firstSeenMillis = t0, hasSubmittedOrOpenedStore = true),
+                nowMillis = t0 + threeDays,
+            ),
+        )
+    }
+
+    @Test
+    fun updateCheckerParsesPayloadAndNotifiesOncePerVersion() {
+        val raw = """{"latestVersionCode":6,"latestVersionName":"1.4.0","changelogFa":"نسخه تازه","forceUpdate":false}"""
+        val parsed = UpdateChecker.parseUpdatePayload(raw)
+        assertNotNull(parsed)
+        parsed as RemoteUpdateInfo
+        assertEquals(6, parsed.latestVersionCode)
+        assertEquals("1.4.0", parsed.latestVersionName)
+
+        assertTrue(
+            UpdateChecker.shouldSendUpdateNotification(
+                remoteInfo = parsed,
+                currentVersionCode = 5,
+                lastNotifiedVersionCode = 5,
+            ),
+        )
+        assertFalse(
+            UpdateChecker.shouldSendUpdateNotification(
+                remoteInfo = parsed,
+                currentVersionCode = 5,
+                lastNotifiedVersionCode = 6,
+            ),
+        )
+    }
+
+    @Test
+    fun allDefaultCollapsedCoversDashboardCalendarReportsAndPrayerCards() {
+        assertTrue(CardCollapseIds.DASHBOARD_MONTHLY_KPIS in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
+        assertTrue(CardCollapseIds.CALENDAR_GRID in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
+        assertTrue(CardCollapseIds.REPORTS_AGGREGATE in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
+        assertTrue(CardCollapseIds.PRAYER_ADHAN_SETTINGS in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
+        assertTrue(CardCollapseIds.PRAYER_CITY_SELECTION in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
+        assertTrue(CardCollapseIds.PRAYER_CALCULATION_METHOD in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
     }
 }
