@@ -7,6 +7,7 @@ app/build/
 *.apk
 *.aab
 *.ap_
+debug.keystore
 
 # IDE & OS files
 .idea/
