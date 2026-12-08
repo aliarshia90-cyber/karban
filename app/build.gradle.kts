@@ -16,6 +16,10 @@ android {
         versionCode = 3
         versionName = "1.1.0"
 
+        val playProProductId = (project.findProperty("KARBAN_PLAY_PRO_PRODUCT_ID") as? String)
+            ?.trim()
+            ?: ""
+        buildConfigField("String", "KARBAN_PLAY_PRO_PRODUCT_ID", "\"$playProProductId\"")
         buildConfigField("String", "KARBAN_UPDATE_JSON_URL", "\"\"")
         buildConfigField("String", "KARBAN_BAZAAR_APP_URL", "\"\"")
     }
@@ -51,6 +55,10 @@ android {
         compose = true
         buildConfig = true
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -72,5 +80,8 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.biometric)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.play.billing.ktx)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core.ktx)
 }

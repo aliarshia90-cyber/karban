@@ -79,6 +79,8 @@ import com.example.domain.model.AppLockSettings
 import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.CustomAlarm
+import com.example.domain.model.ProAccessSource
+import com.example.domain.model.ProAccessStatus
 import com.example.security.AppLockManager
 import com.example.security.GeneratedPinCredentials
 import com.example.ui.components.ConfirmActionDialog
@@ -1034,13 +1036,30 @@ private fun SetupPinDialog(
 
 @Composable
 fun UpdateAndProStatusSection(
-    isProUnlocked: Boolean,
+    proStatus: ProAccessStatus,
     isCheckingUpdate: Boolean,
     onOpenProUpgrade: () -> Unit,
     onCheckForUpdate: () -> Unit,
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
+    val isProUnlocked = proStatus.isProAccessible
+    val titleText = when (proStatus.accessSource) {
+        ProAccessSource.PLAY_BILLING_PURCHASE -> "نسخه حرفه‌ای دائمی کاربان فعال است"
+        ProAccessSource.ONE_TIME_PREVIEW -> "پیش‌نمایش یک‌بارمصرف نسخه حرفه‌ای فعال است"
+        ProAccessSource.DEBUG_OVERRIDE -> "دسترسی آزمایشی نسخه حرفه‌ای (Debug)"
+        ProAccessSource.NONE -> "ارتقا به کاربان حرفه‌ای (Pro)"
+    }
+    val subtitleText = when (proStatus.accessSource) {
+        ProAccessSource.PLAY_BILLING_PURCHASE ->
+            "تمامی ۱۴ قابلیت پیشرفته کاربان از جمله پوسته‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید گوگل‌پلی فعال هستند."
+        ProAccessSource.ONE_TIME_PREVIEW ->
+            "در حال آزمایش موقت تمام قابلیت‌های حرفه‌ای در اولین اجرا هستید. این پیش‌نمایش موقت است و خرید دائمی محسوب نمی‌شود."
+        ProAccessSource.DEBUG_OVERRIDE ->
+            "تست تمام امکانات حرفه‌ای از طریق گزینه توسعه‌دهنده (فقط در بیلد Debug) فعال است."
+        ProAccessSource.NONE ->
+            "با پرداخت یک‌باره و دائمی از طریق Google Play Billing، تمام ۱۴ قابلیت پیشرفته کاربان برای همیشه باز می‌شوند."
+    }
     Surface(
         color = colors.surface,
         shape = RoundedCornerShape(appearance.cardCorner),
@@ -1056,13 +1075,13 @@ fun UpdateAndProStatusSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = if (isProUnlocked) Icons.Filled.Verified else Icons.Filled.WorkspacePremium,
+                    imageVector = if (proStatus.hasPurchasedPro) Icons.Filled.Verified else Icons.Filled.WorkspacePremium,
                     contentDescription = null,
                     tint = colors.proGold,
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = if (isProUnlocked) "نسخه حرفه‌ای کاربان فعال است" else "ارتقا به کاربان حرفه‌ای (Pro)",
+                    text = titleText,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = colors.onSurface,
@@ -1070,11 +1089,7 @@ fun UpdateAndProStatusSection(
             }
 
             Text(
-                text = if (isProUnlocked) {
-                    "شما به تمامی پوسته‌ها، گزارش‌های PDF و اکسل، قفل امنیتی، موسیقی سفارشی و زنگ‌های متعدد دسترسی دارید."
-                } else {
-                    "با پرداخت یک‌باره و دائمی از کافه‌بازار در نسخه اندروید، تمام ۱۳ قابلیت پیشرفته کاربان باز می‌شوند."
-                },
+                text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
@@ -1083,7 +1098,7 @@ fun UpdateAndProStatusSection(
                 onClick = onOpenProUpgrade,
                 shape = RoundedCornerShape(appearance.buttonCorner),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isProUnlocked) colors.primary else colors.proGold,
+                    containerColor = if (proStatus.hasPurchasedPro) colors.primary else colors.proGold,
                     contentColor = Color.White,
                 ),
                 modifier = Modifier
@@ -1098,7 +1113,12 @@ fun UpdateAndProStatusSection(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isProUnlocked) "مدیریت وضعیت نسخه حرفه‌ای" else "مشاهده و خرید نسخه حرفه‌ای",
+                    text = when (proStatus.accessSource) {
+                        ProAccessSource.PLAY_BILLING_PURCHASE -> "مدیریت وضعیت نسخه حرفه‌ای"
+                        ProAccessSource.ONE_TIME_PREVIEW -> "خرید دائمی یا مشاهده جزئیات پیش‌نمایش"
+                        ProAccessSource.DEBUG_OVERRIDE -> "مدیریت خرید گوگل‌پلی (Pro)"
+                        ProAccessSource.NONE -> "مشاهده و خرید نسخه حرفه‌ای"
+                    },
                     fontWeight = FontWeight.Bold,
                 )
             }

@@ -25,9 +25,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
@@ -58,10 +62,12 @@ import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
 import com.example.ui.components.AttendanceRecordCard
 import com.example.ui.components.ChartBarEntry
+import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProFeatureLockedCard
@@ -89,6 +95,8 @@ private enum class ReportPeriodView(val labelFa: String) {
 fun ReportsScreen(
     uiState: ReportsUiState,
     isProUnlocked: Boolean,
+    collapsedCards: Set<String>,
+    onToggleCardCollapsed: (String) -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onGoCurrentMonth: () -> Unit,
@@ -153,18 +161,18 @@ fun ReportsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(itemSpacing),
     ) {
-        // Month Switcher + Exports & Import
+        // Month Switcher + Exports & Import (Independently Collapsible)
         item {
-            Surface(
-                color = colors.surface,
-                shape = RoundedCornerShape(appearance.cardCorner),
-                border = BorderStroke(1.dp, colors.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.REPORTS_ACTIONS,
+                title = "گزارش $periodTitle",
+                subtitle = "انتخاب ماه، خروجی CSV / PDF / اکسل و ورود فایل",
+                collapsedSummary = "خروجی‌های گزارش $periodTitle",
+                icon = Icons.Filled.CalendarMonth,
+                isExpanded = CardCollapseIds.REPORTS_ACTIONS !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.REPORTS_ACTIONS) },
             ) {
-                Column(
-                    modifier = Modifier.padding(appearance.cardPadding),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,32 +296,19 @@ fun ReportsScreen(
             }
         }
 
-        // Pro Analytics Card
+        // Pro Analytics Card (Independently Collapsible)
         item {
-            Surface(
-                color = colors.surface,
-                shape = RoundedCornerShape(appearance.cardCorner),
-                border = BorderStroke(1.dp, colors.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.REPORTS_ANALYTICS,
+                title = "آمار و نمودار تحلیلی (هفتگی و ماهانه)",
+                subtitle = "تحلیل روند کارکرد، اضافه‌کاری، کسری و تاخیر",
+                collapsedSummary = if (isProUnlocked) "نمودار ${periodView.labelFa} $periodTitle" else "نیازمند نسخه حرفه‌ای",
+                icon = Icons.Filled.BarChart,
+                badgeContent = { ProBadgeChip(if (isProUnlocked) "فعال" else "Pro") },
+                isExpanded = CardCollapseIds.REPORTS_ANALYTICS !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.REPORTS_ANALYTICS) },
             ) {
-                Column(
-                    modifier = Modifier.padding(appearance.cardPadding),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "آمار و نمودار تحلیلی (هفتگی و ماهانه)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        ProBadgeChip(if (isProUnlocked) "فعال" else "Pro")
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
                     Row(
                         modifier = Modifier
@@ -370,6 +365,8 @@ fun ReportsScreen(
                                     secondaryColor = colors.chartOvertime,
                                     primaryLegend = "کارکرد روزانه",
                                     secondaryLegend = "اضافه‌کاری",
+                                    chartStyle = uiState.settings.chartStyle,
+                                    isProUnlocked = true,
                                 )
                             }
                             ReportPeriodView.WEEKLY -> {
@@ -385,6 +382,8 @@ fun ReportsScreen(
                                     secondaryColor = colors.chartOvertime,
                                     primaryLegend = "کارکرد هفتگی",
                                     secondaryLegend = "اضافه‌کاری",
+                                    chartStyle = uiState.settings.chartStyle,
+                                    isProUnlocked = true,
                                 )
                                 HorizontalDivider(color = colors.outlineVariant)
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -442,6 +441,8 @@ fun ReportsScreen(
                                     secondaryColor = colors.chartOvertime,
                                     primaryLegend = "مقایسه ساعت‌های ماه",
                                     secondaryLegend = "اضافه‌کاری",
+                                    chartStyle = uiState.settings.chartStyle,
+                                    isProUnlocked = true,
                                 )
                             }
                         }
@@ -450,24 +451,18 @@ fun ReportsScreen(
             }
         }
 
-        // Monthly Aggregate Stats
+        // Monthly Aggregate Stats (Independently Collapsible)
         item {
-            Surface(
-                color = colors.surface,
-                shape = RoundedCornerShape(appearance.cardCorner),
-                border = BorderStroke(1.dp, colors.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.REPORTS_AGGREGATE,
+                title = "آمار تجمیعی ماه",
+                subtitle = "${PersianFormatters.toPersianDigits(summary.attendanceDays)} روز حضور • ${PersianFormatters.formatDurationCompact(summary.totalWorkMinutes)} کارکرد",
+                collapsedSummary = "کارکرد ${PersianFormatters.formatDurationCompact(summary.totalWorkMinutes)} • اضافه ${PersianFormatters.formatDurationCompact(summary.totalOvertimeMinutes)}",
+                icon = Icons.Filled.Summarize,
+                isExpanded = CardCollapseIds.REPORTS_AGGREGATE !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.REPORTS_AGGREGATE) },
             ) {
-                Column(
-                    modifier = Modifier.padding(appearance.cardPadding),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "آمار تجمیعی ماه",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.onSurface,
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
                     Row(modifier = Modifier.fillMaxWidth()) {
                         AggregateStatCell(
@@ -568,83 +563,86 @@ fun ReportsScreen(
             }
         }
 
-        // Filter Chips
+        // Filter Chips & Filtered Records (Independently Collapsible)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "جزئیات ثبت‌های روزانه",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onSurface,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ReportFilter.entries.forEach { opt ->
-                        val active = activeFilter == opt
-                        Surface(
-                            color = if (active) colors.primaryContainer else colors.surface,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (active) colors.primary else colors.outlineVariant,
-                            ),
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clickable { activeFilter = opt },
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp),
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.REPORTS_RECORDS,
+                title = "جزئیات ثبت‌های روزانه",
+                subtitle = "${PersianFormatters.toPersianDigits(filteredRecords.size)} مورد نمایش‌داده‌شده",
+                collapsedSummary = "${PersianFormatters.toPersianDigits(summary.records.size)} ثبت در $periodTitle",
+                icon = Icons.Filled.ListAlt,
+                isExpanded = CardCollapseIds.REPORTS_RECORDS !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.REPORTS_RECORDS) },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ReportFilter.entries.forEach { opt ->
+                            val active = activeFilter == opt
+                            Surface(
+                                color = if (active) colors.primaryContainer else colors.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (active) colors.primary else colors.outlineVariant,
+                                ),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clickable { activeFilter = opt },
                             ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                ) {
+                                    Text(
+                                        text = opt.labelFa,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredRecords.isEmpty()) {
+                        Surface(
+                            color = colors.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Description,
+                                    contentDescription = null,
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
                                 Text(
-                                    text = opt.labelFa,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                                    text = "در این ماه رکوردی مطابق فیلتر انتخاب‌شده وجود ندارد.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            filteredRecords.forEach { record ->
+                                AttendanceRecordCard(
+                                    record = record,
+                                    dateFormat = uiState.settings.dateFormat,
+                                    onEdit = { onEditRecord(record) },
+                                    onDeleteRequest = { pendingDelete = record },
                                 )
                             }
                         }
                     }
                 }
-            }
-        }
-
-        if (filteredRecords.isEmpty()) {
-            item {
-                Surface(
-                    color = colors.surface,
-                    shape = RoundedCornerShape(appearance.cardCorner),
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Description,
-                            contentDescription = null,
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "در این ماه رکوردی مطابق فیلتر انتخاب‌شده وجود ندارد.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        } else {
-            items(filteredRecords, key = { it.id }) { record ->
-                AttendanceRecordCard(
-                    record = record,
-                    dateFormat = uiState.settings.dateFormat,
-                    onEdit = { onEditRecord(record) },
-                    onDeleteRequest = { pendingDelete = record },
-                )
             }
         }
     }

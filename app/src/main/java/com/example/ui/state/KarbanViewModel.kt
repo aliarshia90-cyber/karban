@@ -1,14 +1,16 @@
 package com.example.ui.state
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.audio.KarbanAudioManager
-import com.example.billing.BazaarBillingUiState
 import com.example.billing.BillingManager
+import com.example.billing.PlayBillingUiState
 import com.example.data.export.BackupAndExportManager
 import com.example.data.export.KarbanBackupPayload
 import com.example.data.export.KarbanImportPreview
@@ -21,12 +23,14 @@ import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.AudioSettings
+import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.OvertimeRule
 import com.example.domain.model.PrayerSettings
+import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.ReminderSettings
 import com.example.domain.model.ThemeMode
@@ -44,6 +48,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,9 +107,46 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         ProEntitlement(),
     )
 
-    val isProUnlocked: StateFlow<Boolean> = proEntitlement
-        .combine(_today) { ent, _ -> ProEntitlementVerifier.isEntitlementValid(ent) }
+    private val _isOneTimePreviewActive = MutableStateFlow(false)
+    val isOneTimePreviewActive: StateFlow<Boolean> = _isOneTimePreviewActive.asStateFlow()
+
+    val isPreviewConsumed: StateFlow<Boolean> = repository.proPreviewConsumedFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        false,
+    )
+
+    val isDebugProOverride: StateFlow<Boolean> = repository.debugProOverrideFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        false,
+    )
+
+    val proAccessStatus: StateFlow<ProAccessStatus> = combine(
+        proEntitlement,
+        _isOneTimePreviewActive,
+        isDebugProOverride,
+        isPreviewConsumed,
+    ) { ent, previewActive, debugOverride, consumed ->
+        val purchased = ProEntitlementVerifier.isEntitlementValid(ent)
+        ProAccessStatus(
+            hasPurchasedPro = purchased,
+            isOneTimePreviewActive = previewActive && !purchased,
+            isDebugOverrideActive = BuildConfig.DEBUG && debugOverride,
+            isPreviewConsumed = consumed,
+            entitlement = ent,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ProAccessStatus())
+
+    val isProUnlocked: StateFlow<Boolean> = proAccessStatus
+        .map { it.isProAccessible }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val collapsedCards: StateFlow<Set<String>> = repository.collapsedCardsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        emptySet(),
+    )
 
     val records: StateFlow<List<AttendanceRecord>> = repository.recordsFlow.stateIn(
         viewModelScope,
@@ -132,8 +175,19 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     val isAmbientPlaying: StateFlow<Boolean> = audioManager.isAmbientPlaying
 
-    private val _billingUiState = MutableStateFlow(BillingManager.getInitialState(appContext))
-    val billingUiState: StateFlow<BazaarBillingUiState> = _billingUiState.asStateFlow()
+    private val billingManager = BillingManager(
+        context = appContext,
+        scope = viewModelScope,
+        onVerifiedEntitlement = { verified ->
+            repository.saveProEntitlement(verified)
+            _isOneTimePreviewActive.value = false
+        },
+        getCurrentEntitlement = { proEntitlement.value },
+        onPlayEntitlementRevoked = {
+            repository.clearProEntitlement()
+        },
+    )
+    val billingUiState: StateFlow<PlayBillingUiState> = billingManager.uiState
 
     private val _availableUpdate = MutableStateFlow<RemoteUpdateInfo?>(null)
     val availableUpdate: StateFlow<RemoteUpdateInfo?> = _availableUpdate.asStateFlow()
@@ -146,6 +200,9 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _showSplashIntro = MutableStateFlow(false)
     val showSplashIntro: StateFlow<Boolean> = _showSplashIntro.asStateFlow()
+
+    private val _isInitialized = MutableStateFlow(false)
+    val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
 
     private var initialStateChecked = false
     private var lastBackgroundMillis = 0L
@@ -250,15 +307,22 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
+            val previewGranted = repository.consumeFirstLaunchProPreviewIfEligible()
+            _isOneTimePreviewActive.value = previewGranted
+
             val s = repository.getSettings()
             val ent = repository.getProEntitlement()
-            val pro = ProEntitlementVerifier.isEntitlementValid(ent)
+            val purchased = ProEntitlementVerifier.isEntitlementValid(ent)
+            val debugOverride = if (BuildConfig.DEBUG) repository.debugProOverrideFlow.first() else false
+            val proAccessible = purchased || previewGranted || debugOverride
             if (!initialStateChecked) {
                 initialStateChecked = true
-                _isAppLocked.value = pro && s.appLock.isEnabled && s.appLock.hasPinConfigured
+                _isAppLocked.value = proAccessible && s.appLock.isEnabled && s.appLock.hasPinConfigured
                 _showSplashIntro.value = !s.hasSeenIntro
             }
             _todayPrayerTimes.value = repository.getOrCalculatePrayerTimes(_today.value, s.prayer)
+            _isInitialized.value = true
+            billingManager.startAndRefresh()
         }
 
         // Sync audio settings
@@ -409,6 +473,27 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
     fun setAppThemeOption(option: AppThemeOption) = mutateSettings { it.copy(appThemeOption = option) }
     fun setCornerStyle(style: AppearanceCornerStyle) = mutateSettings { it.copy(cornerStyle = style) }
     fun setCompactCards(compact: Boolean) = mutateSettings { it.copy(compactCards = compact) }
+
+    fun updateChartStyle(transform: (ChartStyleSettings) -> ChartStyleSettings) = mutateSettings {
+        it.copy(chartStyle = transform(it.chartStyle))
+    }
+
+    fun resetChartStyle() = mutateSettings {
+        it.copy(chartStyle = ChartStyleSettings())
+    }
+
+    fun toggleCardCollapsed(cardId: String) {
+        viewModelScope.launch {
+            repository.toggleCardCollapsed(cardId)
+        }
+    }
+
+    fun setDebugProOverride(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
+        viewModelScope.launch {
+            repository.setDebugProOverride(enabled)
+        }
+    }
 
     fun toggleAmbientAudio() = mutateSettings {
         it.copy(audio = it.audio.copy(ambientEnabled = !it.audio.ambientEnabled))
@@ -710,16 +795,24 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun purchasePro() {
-        _billingUiState.value = BillingManager.getUnconfiguredPurchaseState(appContext)
+    fun purchasePro(activity: Activity?) {
+        if (activity == null) {
+            showSnackbar("امکان باز کردن صفحه خرید گوگل‌پلی در این وضعیت وجود ندارد.")
+            return
+        }
+        billingManager.launchPurchase(activity)
     }
 
     fun restoreProPurchase() {
-        _billingUiState.value = BillingManager.getUnconfiguredRestoreState(appContext)
+        billingManager.restorePurchases()
+    }
+
+    fun refreshBillingState() {
+        billingManager.startAndRefresh()
     }
 
     fun clearBillingFeedback() {
-        _billingUiState.value = BillingManager.getInitialState(appContext)
+        billingManager.clearFeedback()
     }
 
     fun checkForUpdatesManually() {
@@ -759,6 +852,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        billingManager.release()
         audioManager.release()
     }
 }

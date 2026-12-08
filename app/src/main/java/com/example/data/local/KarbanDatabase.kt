@@ -3,9 +3,12 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -291,6 +294,9 @@ class KarbanPreferencesStore(context: Context) {
         val SETTINGS_JSON = stringPreferencesKey("karban_settings_json_v1")
         val PRO_JSON = stringPreferencesKey("karban_pro_entitlement_json_v1")
         val PRAYER_CACHE_JSON = stringPreferencesKey("karban_prayer_cache_json_v1")
+        val PRO_PREVIEW_CONSUMED = booleanPreferencesKey("pro_preview_consumed")
+        val COLLAPSED_CARDS = stringSetPreferencesKey("karban_collapsed_cards_v1")
+        val DEBUG_PRO_OVERRIDE = booleanPreferencesKey("debug_pro_override_v1")
     }
 
     val settingsFlow: Flow<WorkSettings> = appContext.karbanDataStore.data.map { prefs ->
@@ -299,6 +305,61 @@ class KarbanPreferencesStore(context: Context) {
 
     val proEntitlementFlow: Flow<ProEntitlement> = appContext.karbanDataStore.data.map { prefs ->
         decodePro(prefs[Keys.PRO_JSON])
+    }
+
+    val proPreviewConsumedFlow: Flow<Boolean> = appContext.karbanDataStore.data.map { prefs ->
+        prefs[Keys.PRO_PREVIEW_CONSUMED] ?: false
+    }
+
+    val collapsedCardsFlow: Flow<Set<String>> = appContext.karbanDataStore.data.map { prefs ->
+        prefs[Keys.COLLAPSED_CARDS] ?: emptySet()
+    }
+
+    val debugProOverrideFlow: Flow<Boolean> = appContext.karbanDataStore.data.map { prefs ->
+        if (BuildConfig.DEBUG) prefs[Keys.DEBUG_PRO_OVERRIDE] ?: false else false
+    }
+
+    suspend fun consumeFirstLaunchProPreviewIfEligible(): Boolean {
+        var grantedThisSession = false
+        appContext.karbanDataStore.edit { prefs ->
+            val alreadyConsumed = prefs[Keys.PRO_PREVIEW_CONSUMED] ?: false
+            if (!alreadyConsumed) {
+                prefs[Keys.PRO_PREVIEW_CONSUMED] = true
+                grantedThisSession = true
+            }
+        }
+        return grantedThisSession
+    }
+
+    suspend fun toggleCardCollapsed(cardId: String): Set<String> {
+        var updated: Set<String> = emptySet()
+        appContext.karbanDataStore.edit { prefs ->
+            val current = prefs[Keys.COLLAPSED_CARDS] ?: emptySet()
+            updated = if (cardId in current) current - cardId else current + cardId
+            prefs[Keys.COLLAPSED_CARDS] = updated
+        }
+        return updated
+    }
+
+    suspend fun setCardCollapsed(cardId: String, collapsed: Boolean): Set<String> {
+        var updated: Set<String> = emptySet()
+        appContext.karbanDataStore.edit { prefs ->
+            val current = prefs[Keys.COLLAPSED_CARDS] ?: emptySet()
+            updated = if (collapsed) current + cardId else current - cardId
+            prefs[Keys.COLLAPSED_CARDS] = updated
+        }
+        return updated
+    }
+
+    suspend fun setDebugProOverride(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
+        appContext.karbanDataStore.edit { prefs ->
+            prefs[Keys.DEBUG_PRO_OVERRIDE] = enabled
+        }
+    }
+
+    internal suspend fun clearAllForTest() {
+        appContext.karbanDataStore.edit { it.clear() }
     }
 
     suspend fun getSettings(): WorkSettings = settingsFlow.first()

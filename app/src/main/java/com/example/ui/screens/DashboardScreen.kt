@@ -68,10 +68,15 @@ import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.PrayerKey
+import com.example.domain.model.ProAccessSource
+import com.example.domain.model.ProAccessStatus
 import com.example.ui.components.AttendanceRecordCard
 import com.example.ui.components.ChartBarEntry
+import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.OneTimeProPreviewBanner
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProFeatureLockedCard
 import com.example.ui.components.WorkTrendBarChart
@@ -92,7 +97,9 @@ private data class DashboardKpiItem(
 @Composable
 fun DashboardScreen(
     uiState: DashboardUiState,
-    isProUnlocked: Boolean,
+    proStatus: ProAccessStatus,
+    collapsedCards: Set<String>,
+    onToggleCardCollapsed: (String) -> Unit,
     onQuickAddAttendance: (JalaliDate) -> Unit,
     onQuickAddLeave: (JalaliDate) -> Unit,
     onEditRecord: (AttendanceRecord) -> Unit,
@@ -105,6 +112,7 @@ fun DashboardScreen(
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
+    val isProUnlocked = proStatus.isProAccessible
     var pendingDelete by remember { mutableStateOf<AttendanceRecord?>(null) }
 
     val summary = uiState.currentMonthSummary
@@ -241,7 +249,13 @@ fun DashboardScreen(
                                     color = Color.White,
                                 )
                                 if (isProUnlocked) {
-                                    ProBadgeChip(label = "حرفه‌ای")
+                                    ProBadgeChip(
+                                        label = when (proStatus.accessSource) {
+                                            ProAccessSource.ONE_TIME_PREVIEW -> "پیش‌نمایش"
+                                            ProAccessSource.DEBUG_OVERRIDE -> "Debug Pro"
+                                            else -> "حرفه‌ای"
+                                        }
+                                    )
                                 }
                             }
                             Text(
@@ -408,164 +422,115 @@ fun DashboardScreen(
             }
         }
 
-        // Pro Analytical Dashboard or Teaser
-        item {
-            if (isProUnlocked) {
-                Surface(
-                    color = colors.surface,
-                    shape = RoundedCornerShape(appearance.cardCorner),
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(appearance.cardPadding),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.BarChart,
-                                    contentDescription = null,
-                                    tint = colors.chartOvertime,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Text(
-                                    text = "داشبورد تحلیلی حرفه‌ای",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.onSurface,
-                                )
-                                ProBadgeChip("Pro")
-                            }
-                            TextButton(onClick = onOpenReports) {
-                                Text("گزارش کامل", color = colors.primary, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column {
-                                Text(
-                                    text = "میانگین کارکرد روزانه",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = PersianFormatters.formatDurationWords(avgDailyMins),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.chartWork,
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "تحقق ساعت موظف",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = "${PersianFormatters.toPersianDigits((targetRatio * 100f).roundToInt())}٪",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.chartOvertime,
-                                )
-                            }
-                        }
-
-                        LinearProgressIndicator(
-                            progress = { targetRatio.coerceIn(0f, 1f) },
-                            color = colors.chartWork,
-                            trackColor = colors.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(CircleShape),
-                        )
-
-                        WorkTrendBarChart(
-                            entries = weeklyBreakdown.mapIndexed { idx, w ->
-                                ChartBarEntry(
-                                    label = "هفته ${idx + 1}",
-                                    primaryMinutes = w.totalWorkMinutes,
-                                    secondaryMinutes = w.totalOvertimeMinutes,
-                                )
-                            },
-                            primaryColor = colors.chartWork,
-                            secondaryColor = colors.chartOvertime,
-                            primaryLegend = "کارکرد هفتگی",
-                            secondaryLegend = "اضافه‌کاری",
-                        )
-                    }
-                }
-            } else {
-                ProFeatureLockedCard(
-                    title = "داشبورد تحلیلی و آمار هفتگی",
-                    description = "مشاهده روند هفتگی، شاخص بهره‌وری و تحلیل جامع حضور با ارتقا به نسخه حرفه‌ای",
-                    onUpgradeClick = onOpenProUpgrade,
-                )
+        if (proStatus.accessSource == ProAccessSource.ONE_TIME_PREVIEW) {
+            item {
+                OneTimeProPreviewBanner(onUpgradeClick = onOpenProUpgrade)
             }
         }
 
-        // Today's Prayer Times Card
+        // Pro Analytical Dashboard or Teaser (Independently Collapsible)
+        item {
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.DASHBOARD_PRO_ANALYTICS,
+                title = "داشبورد تحلیلی حرفه‌ای",
+                subtitle = if (isProUnlocked) "آمار بهره‌وری و روند هفتگی $monthTitle" else "تحلیل هفتگی و شاخص حضور (Pro)",
+                collapsedSummary = if (isProUnlocked) {
+                    "میانگین روزانه ${PersianFormatters.formatDurationCompact(avgDailyMins)} • تحقق ${PersianFormatters.toPersianDigits((targetRatio * 100f).roundToInt())}٪"
+                } else {
+                    "نیازمند فعال‌سازی نسخه حرفه‌ای"
+                },
+                icon = Icons.Filled.BarChart,
+                badgeContent = { ProBadgeChip(if (isProUnlocked) "Pro" else "قفل") },
+                trailingAction = if (isProUnlocked) {
+                    {
+                        TextButton(onClick = onOpenReports) {
+                            Text("گزارش کامل", color = colors.primary, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } else null,
+                isExpanded = CardCollapseIds.DASHBOARD_PRO_ANALYTICS !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.DASHBOARD_PRO_ANALYTICS) },
+            ) {
+                if (isProUnlocked) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                text = "میانگین کارکرد روزانه",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Text(
+                                text = PersianFormatters.formatDurationWords(avgDailyMins),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.chartWork,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "تحقق ساعت موظف",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "${PersianFormatters.toPersianDigits((targetRatio * 100f).roundToInt())}٪",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.chartOvertime,
+                            )
+                        }
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { targetRatio.coerceIn(0f, 1f) },
+                        color = colors.chartWork,
+                        trackColor = colors.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape),
+                    )
+
+                    WorkTrendBarChart(
+                        entries = weeklyBreakdown.mapIndexed { idx, w ->
+                            ChartBarEntry(
+                                label = "هفته ${idx + 1}",
+                                primaryMinutes = w.totalWorkMinutes,
+                                secondaryMinutes = w.totalOvertimeMinutes,
+                            )
+                        },
+                        primaryColor = colors.chartWork,
+                        secondaryColor = colors.chartOvertime,
+                        primaryLegend = "کارکرد هفتگی",
+                        secondaryLegend = "اضافه‌کاری",
+                        chartStyle = uiState.settings.chartStyle,
+                        isProUnlocked = true,
+                    )
+                } else {
+                    ProFeatureLockedCard(
+                        title = "داشبورد تحلیلی و آمار هفتگی",
+                        description = "مشاهده روند هفتگی، شاخص بهره‌وری و تحلیل جامع حضور با ارتقا به نسخه حرفه‌ای",
+                        onUpgradeClick = onOpenProUpgrade,
+                    )
+                }
+            }
+        }
+
+        // Today's Prayer Times Card (Independently Collapsible)
         val prayerTimes = uiState.todayPrayerTimes
         if (prayerTimes != null) {
             item {
-                Surface(
-                    color = colors.surface,
-                    shape = RoundedCornerShape(appearance.cardCorner),
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenPrayerTimes)
-                        .testTag("dashboard_prayer_card"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(appearance.cardPadding),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AccountBalance,
-                                    contentDescription = null,
-                                    tint = colors.secondary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Column {
-                                    Text(
-                                        text = "اوقات شرعی امروز — ${prayerTimes.cityName}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "روش: ${prayerTimes.method.titleFa}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                CollapsibleSectionCard(
+                    cardId = CardCollapseIds.DASHBOARD_PRAYER_TIMES,
+                    title = "اوقات شرعی امروز — ${prayerTimes.cityName}",
+                    subtitle = "روش: ${prayerTimes.method.titleFa}",
+                    collapsedSummary = "صبح ${PersianFormatters.formatTimeOfDay(prayerTimes.fajrMinutes)} • ظهر ${PersianFormatters.formatTimeOfDay(prayerTimes.dhuhrMinutes)} • مغرب ${PersianFormatters.formatTimeOfDay(prayerTimes.maghribMinutes)}",
+                    icon = Icons.Filled.AccountBalance,
+                    trailingAction = {
+                        TextButton(onClick = onOpenPrayerTimes) {
                             Text(
                                 text = "تنظیمات",
                                 style = MaterialTheme.typography.labelMedium,
@@ -573,38 +538,43 @@ fun DashboardScreen(
                                 color = colors.secondary,
                             )
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            PrayerKey.entries.forEach { key ->
-                                val shortLabel = key.labelFa
-                                    .replace("اذان ", "")
-                                    .replace(" آفتاب", "")
-                                val mins = prayerTimes.getMinutes(key)
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(colors.surfaceVariant)
-                                        .padding(vertical = 6.dp, horizontal = 4.dp),
-                                ) {
-                                    Text(
-                                        text = shortLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = PersianFormatters.formatTimeOfDay(mins),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.primary,
-                                        maxLines = 1,
-                                    )
-                                }
+                    },
+                    isExpanded = CardCollapseIds.DASHBOARD_PRAYER_TIMES !in collapsedCards,
+                    onToggle = { onToggleCardCollapsed(CardCollapseIds.DASHBOARD_PRAYER_TIMES) },
+                    modifier = Modifier.testTag("dashboard_prayer_card"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenPrayerTimes),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PrayerKey.entries.forEach { key ->
+                            val shortLabel = key.labelFa
+                                .replace("اذان ", "")
+                                .replace(" آفتاب", "")
+                            val mins = prayerTimes.getMinutes(key)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.surfaceVariant)
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                            ) {
+                                Text(
+                                    text = shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = PersianFormatters.formatTimeOfDay(mins),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.primary,
+                                    maxLines = 1,
+                                )
                             }
                         }
                     }
@@ -612,113 +582,110 @@ fun DashboardScreen(
             }
         }
 
-        // Monthly KPI Section Header
+        // Monthly KPI Grid (Independently Collapsible)
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.DASHBOARD_MONTHLY_KPIS,
+                title = "خلاصه عملکرد $monthTitle",
+                subtitle = "${PersianFormatters.toPersianDigits(summary.attendanceDays)} روز حضور ثبت‌شده",
+                collapsedSummary = "کارکرد ${PersianFormatters.formatDurationCompact(summary.totalWorkMinutes)} • اضافه ${PersianFormatters.formatDurationCompact(summary.totalOvertimeMinutes)}",
+                icon = Icons.Filled.TrendingUp,
+                isExpanded = CardCollapseIds.DASHBOARD_MONTHLY_KPIS !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.DASHBOARD_MONTHLY_KPIS) },
             ) {
-                Text(
-                    text = "خلاصه عملکرد $monthTitle",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onSurface,
-                )
-                Text(
-                    text = "${PersianFormatters.toPersianDigits(summary.attendanceDays)} روز حضور",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.secondary,
-                )
-            }
-        }
-
-        // Responsive KPI Grid
-        item {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                maxItemsInEachRow = 2,
-            ) {
-                kpis.forEach { item ->
-                    Surface(
-                        color = colors.surface,
-                        shape = RoundedCornerShape(appearance.cardCorner),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .widthIn(min = 148.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(appearance.cardPadding),
-                            verticalArrangement = Arrangement.spacedBy(
-                                if (appearance.compactCards) 5.dp else 8.dp
-                            ),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    maxItemsInEachRow = 2,
+                ) {
+                    kpis.forEach { item ->
+                        Surface(
+                            color = colors.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(appearance.cardCorner),
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(min = 140.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                modifier = Modifier.padding(appearance.cardPadding),
+                                verticalArrangement = Arrangement.spacedBy(
+                                    if (appearance.compactCards) 5.dp else 8.dp
+                                ),
                             ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(item.accent.copy(alpha = 0.14f)),
+                                    ) {
+                                        Icon(
+                                            imageVector = item.icon,
+                                            contentDescription = null,
+                                            tint = item.accent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = item.title,
+                                    text = item.value,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.onSurface,
+                                )
+                                Text(
+                                    text = item.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
                                 )
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(item.accent.copy(alpha = 0.14f)),
-                                ) {
-                                    Icon(
-                                        imageVector = item.icon,
-                                        contentDescription = null,
-                                        tint = item.accent,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
                             }
-                            Text(
-                                text = item.value,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.onSurface,
-                            )
-                            Text(
-                                text = item.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }
             }
         }
 
-        // Empty State or Recent Records
-        if (uiState.totalRecordCount == 0) {
-            item {
-                Surface(
-                    color = colors.surface,
-                    shape = RoundedCornerShape(appearance.cardCorner),
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+        // Empty State or Recent Records (Independently Collapsible)
+        item {
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.DASHBOARD_RECENT_RECORDS,
+                title = if (uiState.totalRecordCount == 0) "شروع کار با کاربان" else "ثبت‌های اخیر $monthTitle",
+                subtitle = if (uiState.totalRecordCount == 0) {
+                    "ثبت اولین تردد یا فعال‌سازی داده‌های نمونه"
+                } else {
+                    "${PersianFormatters.toPersianDigits(recentRecords.size)} رکورد اخیر"
+                },
+                collapsedSummary = if (uiState.totalRecordCount == 0) {
+                    "هنوز ترددی ثبت نشده است"
+                } else {
+                    "${PersianFormatters.toPersianDigits(recentRecords.size)} ثبت در لیست"
+                },
+                icon = Icons.Filled.Schedule,
+                isExpanded = CardCollapseIds.DASHBOARD_RECENT_RECORDS !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.DASHBOARD_RECENT_RECORDS) },
+            ) {
+                if (uiState.totalRecordCount == 0) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
+                            .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -779,41 +746,24 @@ fun DashboardScreen(
                             }
                         }
                     }
-                }
-            }
-        } else {
-            item {
-                Text(
-                    text = "ثبت‌های اخیر این ماه",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onSurface,
-                )
-            }
-            if (recentRecords.isEmpty()) {
-                item {
-                    Surface(
-                        color = colors.surface,
-                        shape = RoundedCornerShape(appearance.cardCorner),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "در ماه جاری هنوز موردی ثبت نشده است.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                }
-            } else {
-                items(recentRecords, key = { it.id }) { record ->
-                    AttendanceRecordCard(
-                        record = record,
-                        dateFormat = uiState.settings.dateFormat,
-                        onEdit = { onEditRecord(record) },
-                        onDeleteRequest = { pendingDelete = record },
+                } else if (recentRecords.isEmpty()) {
+                    Text(
+                        text = "در ماه جاری هنوز موردی ثبت نشده است.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
                     )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        recentRecords.forEach { record ->
+                            AttendanceRecordCard(
+                                record = record,
+                                dateFormat = uiState.settings.dateFormat,
+                                onEdit = { onEditRecord(record) },
+                                onDeleteRequest = { pendingDelete = record },
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material3.Button
@@ -56,8 +57,10 @@ import com.example.domain.jalali.JALALI_WEEKDAY_SHORT_NAMES
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.RecordType
 import com.example.ui.components.AttendanceRecordCard
+import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.getRecordAccentColor
 import com.example.ui.state.CalendarUiState
@@ -70,6 +73,8 @@ import kotlin.math.ceil
 @Composable
 fun CalendarScreen(
     uiState: CalendarUiState,
+    collapsedCards: Set<String>,
+    onToggleCardCollapsed: (String) -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onGoToday: () -> Unit,
@@ -143,18 +148,19 @@ fun CalendarScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(itemSpacing),
     ) {
-        // Month Switcher & Jalali Grid Card
+        // Month Switcher & Jalali Grid Card (Independently Collapsible)
         item {
-            Surface(
-                color = colors.surface,
-                shape = RoundedCornerShape(appearance.cardCorner),
-                border = BorderStroke(1.dp, colors.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
+            val monthHeaderTitle = "${JALALI_MONTH_NAMES[uiState.month - 1]} ${PersianFormatters.toPersianDigits(uiState.year)}"
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.CALENDAR_GRID,
+                title = "تقویم $monthHeaderTitle",
+                subtitle = "${PersianFormatters.toPersianDigits(uiState.monthRecords.size)} رکورد در این ماه",
+                collapsedSummary = "نمای ماهانه $monthHeaderTitle (برای باز کردن ضربه بزنید)",
+                icon = Icons.Filled.CalendarMonth,
+                isExpanded = CardCollapseIds.CALENDAR_GRID !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.CALENDAR_GRID) },
             ) {
-                Column(
-                    modifier = Modifier.padding(appearance.cardPadding),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -358,18 +364,18 @@ fun CalendarScreen(
             }
         }
 
-        // Selected Date Panel
+        // Selected Date Panel & Day Records (Independently Collapsible)
         item {
-            Surface(
-                color = colors.surface,
-                shape = RoundedCornerShape(appearance.cardCorner),
-                border = BorderStroke(1.dp, colors.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
+            CollapsibleSectionCard(
+                cardId = CardCollapseIds.CALENDAR_SELECTED_DAY,
+                title = uiState.selectedDate.format(uiState.settings.dateFormat),
+                subtitle = statusText,
+                collapsedSummary = "${PersianFormatters.toPersianDigits(selectedDayRecords.size)} ثبت در این تاریخ",
+                icon = Icons.Filled.EventAvailable,
+                isExpanded = CardCollapseIds.CALENDAR_SELECTED_DAY !in collapsedCards,
+                onToggle = { onToggleCardCollapsed(CardCollapseIds.CALENDAR_SELECTED_DAY) },
             ) {
-                Column(
-                    modifier = Modifier.padding(appearance.cardPadding),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -502,36 +508,34 @@ fun CalendarScreen(
                             Text("مرخصی / غیبت", color = colors.primary, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                }
-            }
-        }
 
-        // Selected Day Records
-        if (selectedDayRecords.isEmpty()) {
-            item {
-                Surface(
-                    color = colors.surface,
-                    shape = RoundedCornerShape(appearance.cardCorner),
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "برای این تاریخ رکوردی ثبت نشده است.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                    if (selectedDayRecords.isEmpty()) {
+                        Surface(
+                            color = colors.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "برای این تاریخ رکوردی ثبت نشده است.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            selectedDayRecords.forEach { record ->
+                                AttendanceRecordCard(
+                                    record = record,
+                                    dateFormat = uiState.settings.dateFormat,
+                                    showDateHeader = false,
+                                    onEdit = { onEditRecord(record) },
+                                    onDeleteRequest = { pendingDelete = record },
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-        } else {
-            items(selectedDayRecords, key = { it.id }) { record ->
-                AttendanceRecordCard(
-                    record = record,
-                    dateFormat = uiState.settings.dateFormat,
-                    showDateHeader = false,
-                    onEdit = { onEditRecord(record) },
-                    onDeleteRequest = { pendingDelete = record },
-                )
             }
         }
     }

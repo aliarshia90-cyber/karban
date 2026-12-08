@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -22,7 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingBag
@@ -46,29 +51,42 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.billing.BazaarBillingUiState
-import com.example.domain.model.ProEntitlement
+import com.example.billing.PlayBillingUiState
+import com.example.domain.model.ProAccessSource
+import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProFeature
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProUpgradeScreen(
-    entitlement: ProEntitlement,
-    isProUnlocked: Boolean,
-    billingState: BazaarBillingUiState,
-    onPurchaseClick: () -> Unit,
+    proStatus: ProAccessStatus,
+    billingState: PlayBillingUiState,
+    onPurchaseClick: (Activity?) -> Unit,
     onRestoreClick: () -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
+    val activity = context.findActivity()
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
+    val isPurchased = proStatus.hasPurchasedPro
+    val isPreview = proStatus.accessSource == ProAccessSource.ONE_TIME_PREVIEW
+    val isDebugOverride = proStatus.accessSource == ProAccessSource.DEBUG_OVERRIDE
+    val isAnyProActive = proStatus.isProAccessible
 
     Scaffold(
         containerColor = colors.background,
@@ -142,10 +160,10 @@ fun ProUpgradeScreen(
                                         .background(Color.White.copy(alpha = 0.16f)),
                                 ) {
                                     Icon(
-                                        imageVector = if (isProUnlocked) {
-                                            Icons.Filled.Verified
-                                        } else {
-                                            Icons.Filled.WorkspacePremium
+                                        imageVector = when {
+                                            isPurchased -> Icons.Filled.Verified
+                                            isPreview -> Icons.Filled.AutoAwesome
+                                            else -> Icons.Filled.WorkspacePremium
                                         },
                                         contentDescription = null,
                                         tint = colors.proGold,
@@ -154,24 +172,34 @@ fun ProUpgradeScreen(
                                 }
                                 Column {
                                     Text(
-                                        text = if (isProUnlocked) "نسخه حرفه‌ای فعال است" else "ارتقا به کاربان حرفه‌ای",
+                                        text = when {
+                                            isPurchased -> "نسخه حرفه‌ای دائمی فعال است"
+                                            isPreview -> "پیش‌نمایش یک‌بارمصرف نسخه حرفه‌ای"
+                                            isDebugOverride -> "حالت آزمایشی توسعه‌دهنده (Debug)"
+                                            else -> "ارتقا به کاربان حرفه‌ای"
+                                        },
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
                                     )
                                     Text(
-                                        text = if (isProUnlocked) {
-                                            "تمامی ۱۳ قابلیت حرفه‌ای به‌صورت دائمی برای شما باز هستند."
-                                        } else {
-                                            "پرداخت یک‌باره و دائمی از طریق کافه‌بازار • بدون اشتراک ماهانه"
+                                        text = when {
+                                            isPurchased ->
+                                                "تمامی ۱۴ قابلیت حرفه‌ای با مجوز Google Play به‌صورت دائمی فعال هستند."
+                                            isPreview ->
+                                                "این پیش‌نمایش موقت فقط در همین اولین نشست باز است؛ خرید دائمی محسوب نمی‌شود و با بستن برنامه قفل می‌شود."
+                                            isDebugOverride ->
+                                                "دسترسی موقت صرفاً از طریق ابزار آزمایشی بیلد Debug فعال است."
+                                            else ->
+                                                "پرداخت یک‌باره و دائمی از طریق Google Play Billing • بدون اشتراک ماهانه"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.85f),
+                                        color = Color.White.copy(alpha = 0.88f),
                                     )
                                 }
                             }
 
-                            if (isProUnlocked && entitlement.orderId.isNotBlank()) {
+                            if (isPurchased && proStatus.entitlement.orderId.isNotBlank()) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -180,7 +208,7 @@ fun ProUpgradeScreen(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text(
-                                        text = "شناسه سفارش: ${entitlement.orderId}",
+                                        text = "شناسه سفارش گوگل‌پلی: ${proStatus.entitlement.orderId}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White,
                                     )
@@ -220,9 +248,35 @@ fun ProUpgradeScreen(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Text(
-                                            text = "درگاه پرداخت درون‌برنامه‌ای کافه‌بازار (Poolakey) در این نسخه نیازمند پیکربندی کلید RSA فروشنده و شناسه محصول است.",
+                                            text = "برای فعال‌سازی خرید واقعی Google Play، شناسه محصول دائمی (KARBAN_PLAY_PRO_PRODUCT_ID) باید در Google Play Console تعریف و در پیکربندی بیلد تنظیم شود.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.onSecondaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (billingState.isPending) {
+                                Surface(
+                                    color = colors.proGoldContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.HourglassTop,
+                                            contentDescription = null,
+                                            tint = colors.proGold,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = "تراکنش در وضعیت انتظار تایید (Pending) است؛ نسخه حرفه‌ای تنها پس از تایید نهایی Google Play فعال می‌شود.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurface,
                                         )
                                     }
                                 }
@@ -258,9 +312,13 @@ fun ProUpgradeScreen(
                                 }
                             }
 
-                            if (!isProUnlocked) {
+                            if (!isPurchased) {
+                                val priceSuffix = billingState.formattedPrice
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { " ($it)" }
+                                    ?: ""
                                 Button(
-                                    onClick = onPurchaseClick,
+                                    onClick = { onPurchaseClick(activity) },
                                     enabled = !billingState.isBusy,
                                     shape = RoundedCornerShape(appearance.buttonCorner),
                                     colors = ButtonDefaults.buttonColors(
@@ -278,7 +336,14 @@ fun ProUpgradeScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("خرید دائمی از کافه‌بازار", fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (billingState.isBusy) {
+                                            "در حال ارتباط با Google Play..."
+                                        } else {
+                                            "خرید دائمی از Google Play$priceSuffix"
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                 }
                             }
 
@@ -300,7 +365,7 @@ fun ProUpgradeScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "بررسی و بازیابی خرید قبلی",
+                                    text = "بررسی و بازیابی خرید گوگل‌پلی",
                                     color = colors.primary,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -311,7 +376,7 @@ fun ProUpgradeScreen(
 
                 item {
                     Text(
-                        text = "امکانات نسخه حرفه‌ای (۱۳ قابلیت کامل)",
+                        text = "امکانات نسخه حرفه‌ای (${ProFeature.entries.size} قابلیت کامل)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = colors.onSurface,
@@ -332,13 +397,13 @@ fun ProUpgradeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
-                                imageVector = if (isProUnlocked) {
+                                imageVector = if (isAnyProActive) {
                                     Icons.Filled.CheckCircle
                                 } else {
                                     Icons.Filled.WorkspacePremium
                                 },
                                 contentDescription = null,
-                                tint = if (isProUnlocked) colors.chartWork else colors.proGold,
+                                tint = if (isAnyProActive) colors.chartWork else colors.proGold,
                                 modifier = Modifier.size(22.dp),
                             )
                             Column {

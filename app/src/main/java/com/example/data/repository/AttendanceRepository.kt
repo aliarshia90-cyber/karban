@@ -37,6 +37,9 @@ class AttendanceRepository(context: Context) {
 
     val settingsFlow: Flow<WorkSettings> = prefs.settingsFlow
     val proEntitlementFlow: Flow<ProEntitlement> = prefs.proEntitlementFlow
+    val proPreviewConsumedFlow: Flow<Boolean> = prefs.proPreviewConsumedFlow
+    val collapsedCardsFlow: Flow<Set<String>> = prefs.collapsedCardsFlow
+    val debugProOverrideFlow: Flow<Boolean> = prefs.debugProOverrideFlow
 
     suspend fun getAllRecords(): List<AttendanceRecord> =
         attendanceDao.getAllOnce().mapNotNull { it.toDomain() }
@@ -103,6 +106,19 @@ class AttendanceRepository(context: Context) {
         prefs.saveProEntitlement(entitlement)
 
     suspend fun clearProEntitlement(): ProEntitlement = prefs.clearProEntitlement()
+
+    suspend fun consumeFirstLaunchProPreviewIfEligible(): Boolean =
+        prefs.consumeFirstLaunchProPreviewIfEligible()
+
+    suspend fun toggleCardCollapsed(cardId: String): Set<String> =
+        prefs.toggleCardCollapsed(cardId)
+
+    suspend fun setCardCollapsed(cardId: String, collapsed: Boolean): Set<String> =
+        prefs.setCardCollapsed(cardId, collapsed)
+
+    suspend fun setDebugProOverride(enabled: Boolean) {
+        prefs.setDebugProOverride(enabled)
+    }
 
     suspend fun getOrCalculatePrayerTimes(
         date: JalaliDate,
@@ -172,6 +188,7 @@ class AttendanceRepository(context: Context) {
                     prayer = current.prayer,
                     appLock = current.appLock,
                     updateState = current.updateState,
+                    chartStyle = current.chartStyle,
                 )
             )
         }

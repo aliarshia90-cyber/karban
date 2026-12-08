@@ -101,6 +101,7 @@ import com.example.ui.screens.PrayerTimesScreen
 import com.example.ui.screens.ProUpgradeScreen
 import com.example.ui.screens.RecordEditorScreen
 import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.SettingsCategory
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashIntroScreen
 import com.example.ui.state.KarbanViewModel
@@ -158,8 +159,9 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val today by viewModel.today.collectAsStateWithLifecycle()
-    val isProUnlocked by viewModel.isProUnlocked.collectAsStateWithLifecycle()
-    val proEntitlement by viewModel.proEntitlement.collectAsStateWithLifecycle()
+    val proAccessStatus by viewModel.proAccessStatus.collectAsStateWithLifecycle()
+    val isProUnlocked = proAccessStatus.isProAccessible
+    val collapsedCards by viewModel.collapsedCards.collectAsStateWithLifecycle()
     val customHolidays by viewModel.customHolidays.collectAsStateWithLifecycle()
     val customAlarms by viewModel.customAlarms.collectAsStateWithLifecycle()
     val todayPrayerTimes by viewModel.todayPrayerTimes.collectAsStateWithLifecycle()
@@ -175,6 +177,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
     val reportsUiState by viewModel.reportsUiState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(KarbanTab.DASHBOARD) }
+    var selectedSettingsCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var secondaryRoute by remember { mutableStateOf(SecondaryRoute.NONE) }
     var editorSession by remember { mutableStateOf<EditorSession?>(null) }
     var showThemeMenu by remember { mutableStateOf(false) }
@@ -405,12 +408,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
         }
         SecondaryRoute.PRO_UPGRADE -> {
             ProUpgradeScreen(
-                entitlement = proEntitlement,
-                isProUnlocked = isProUnlocked,
+                proStatus = proAccessStatus,
                 billingState = billingState,
-                onPurchaseClick = {
+                onPurchaseClick = { activity ->
                     viewModel.audioManager.playClick()
-                    viewModel.purchasePro()
+                    viewModel.purchasePro(activity)
                 },
                 onRestoreClick = {
                     viewModel.audioManager.playClick()
@@ -698,6 +700,9 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                     selected = selected,
                                     onClick = {
                                         viewModel.audioManager.playClick()
+                                        if (tab == KarbanTab.SETTINGS && currentTab == KarbanTab.SETTINGS) {
+                                            selectedSettingsCategory = null
+                                        }
                                         currentTab = tab
                                     },
                                     icon = {
@@ -773,6 +778,9 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                 selected = selected,
                                 onClick = {
                                     viewModel.audioManager.playClick()
+                                    if (tab == KarbanTab.SETTINGS && currentTab == KarbanTab.SETTINGS) {
+                                        selectedSettingsCategory = null
+                                    }
                                     currentTab = tab
                                 },
                                 icon = {
@@ -809,7 +817,12 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                     when (currentTab) {
                         KarbanTab.DASHBOARD -> DashboardScreen(
                             uiState = dashboardUiState,
-                            isProUnlocked = isProUnlocked,
+                            proStatus = proAccessStatus,
+                            collapsedCards = collapsedCards,
+                            onToggleCardCollapsed = { cardId ->
+                                viewModel.audioManager.playClick()
+                                viewModel.toggleCardCollapsed(cardId)
+                            },
                             onQuickAddAttendance = { date ->
                                 viewModel.audioManager.playClick()
                                 editorSession = EditorSession(null, date, false)
@@ -856,6 +869,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
 
                         KarbanTab.CALENDAR -> CalendarScreen(
                             uiState = calendarUiState,
+                            collapsedCards = collapsedCards,
+                            onToggleCardCollapsed = { cardId ->
+                                viewModel.audioManager.playClick()
+                                viewModel.toggleCardCollapsed(cardId)
+                            },
                             onPrevMonth = {
                                 viewModel.audioManager.playClick()
                                 viewModel.changeCalendarMonth(-1)
@@ -902,6 +920,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                         KarbanTab.REPORTS -> ReportsScreen(
                             uiState = reportsUiState,
                             isProUnlocked = isProUnlocked,
+                            collapsedCards = collapsedCards,
+                            onToggleCardCollapsed = { cardId ->
+                                viewModel.audioManager.playClick()
+                                viewModel.toggleCardCollapsed(cardId)
+                            },
                             onPrevMonth = {
                                 viewModel.audioManager.playClick()
                                 viewModel.changeReportMonth(-1)
@@ -972,7 +995,12 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                         KarbanTab.SETTINGS -> SettingsScreen(
                             settings = settings,
                             today = today,
-                            isProUnlocked = isProUnlocked,
+                            proStatus = proAccessStatus,
+                            selectedCategory = selectedSettingsCategory,
+                            onSelectCategory = { cat ->
+                                viewModel.audioManager.playClick()
+                                selectedSettingsCategory = cat
+                            },
                             customAlarms = customAlarms,
                             canUseBiometric = canUseBiometric,
                             isAmbientPlaying = isAmbientPlaying,
@@ -994,6 +1022,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             onToggleCompactCards = { compact ->
                                 viewModel.audioManager.playClick()
                                 viewModel.setCompactCards(compact)
+                            },
+                            onUpdateChartStyle = viewModel::updateChartStyle,
+                            onResetChartStyle = {
+                                viewModel.audioManager.playClick()
+                                viewModel.resetChartStyle()
                             },
                             onUpdateAudio = viewModel::updateAudioSettings,
                             onPickCustomAudio = {
@@ -1032,6 +1065,10 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             onToggleLockEnabled = viewModel::setAppLockEnabled,
                             onToggleBiometric = viewModel::setAppLockBiometric,
                             onUpdateLockTimeout = viewModel::setAppLockTimeout,
+                            onSetDebugProOverride = { enabled ->
+                                viewModel.audioManager.playClick()
+                                viewModel.setDebugProOverride(enabled)
+                            },
                             onOpenProUpgrade = {
                                 viewModel.audioManager.playClick()
                                 secondaryRoute = SecondaryRoute.PRO_UPGRADE

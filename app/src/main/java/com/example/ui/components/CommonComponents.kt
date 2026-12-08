@@ -1,5 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +38,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.NightsStay
@@ -38,6 +47,7 @@ import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -114,6 +125,149 @@ fun RecordTypeBadge(recordType: RecordType) {
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+fun CollapsibleSectionHeader(
+    title: String,
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+    cardId: String,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    badgeContent: (@Composable () -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
+) {
+    val colors = LocalKarbanColors.current
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "chevron_rotation_$cardId",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = colors.secondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    badgeContent?.invoke()
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            trailingAction?.invoke()
+            IconButton(
+                onClick = onToggle,
+                modifier = Modifier.testTag("collapse_toggle_$cardId"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ExpandMore,
+                    contentDescription = if (isExpanded) "بستن بخش $title" else "باز کردن بخش $title",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.rotate(chevronRotation),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CollapsibleSectionCard(
+    cardId: String,
+    title: String,
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    collapsedSummary: String? = null,
+    icon: ImageVector? = null,
+    badgeContent: (@Composable () -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val colors = LocalKarbanColors.current
+    val appearance = LocalKarbanAppearance.current
+    val effectiveSubtitle = if (!isExpanded && !collapsedSummary.isNullOrBlank()) {
+        collapsedSummary
+    } else {
+        subtitle
+    }
+    Surface(
+        color = colors.surface,
+        shape = RoundedCornerShape(appearance.cardCorner),
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("card_$cardId"),
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = appearance.cardPadding,
+                vertical = if (isExpanded) appearance.cardPadding else 10.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (isExpanded) 10.dp else 0.dp),
+        ) {
+            CollapsibleSectionHeader(
+                title = title,
+                subtitle = effectiveSubtitle,
+                isExpanded = isExpanded,
+                onToggle = onToggle,
+                cardId = cardId,
+                icon = icon,
+                badgeContent = badgeContent,
+                trailingAction = trailingAction,
+            )
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = colors.outlineVariant)
+                    content()
+                }
+            }
+        }
     }
 }
 

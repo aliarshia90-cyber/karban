@@ -111,7 +111,84 @@ enum class ProFeature(
         "ورود با اثر انگشت / بیومتریک",
         "بازگشایی سریع و امن در دستگاه‌های پشتیبانی‌شده",
     ),
+    CHART_CUSTOMIZATION(
+        "شخصی‌سازی ظاهر نمودارها",
+        "تغییر سبک میله‌ها، پالت رنگ، خطوط راهنما و ارتفاع نمودارها",
+    ),
 }
+
+enum class ProAccessSource {
+    NONE,
+    ONE_TIME_PREVIEW,
+    PLAY_BILLING_PURCHASE,
+    DEBUG_OVERRIDE,
+}
+
+data class ProAccessStatus(
+    val hasPurchasedPro: Boolean = false,
+    val isOneTimePreviewActive: Boolean = false,
+    val isDebugOverrideActive: Boolean = false,
+    val isPreviewConsumed: Boolean = false,
+    val entitlement: ProEntitlement = ProEntitlement(),
+) {
+    val isProAccessible: Boolean
+        get() = hasPurchasedPro || isOneTimePreviewActive || isDebugOverrideActive
+
+    val accessSource: ProAccessSource
+        get() = when {
+            hasPurchasedPro -> ProAccessSource.PLAY_BILLING_PURCHASE
+            isDebugOverrideActive -> ProAccessSource.DEBUG_OVERRIDE
+            isOneTimePreviewActive -> ProAccessSource.ONE_TIME_PREVIEW
+            else -> ProAccessSource.NONE
+        }
+}
+
+object CardCollapseIds {
+    const val DASHBOARD_PRO_ANALYTICS = "dashboard_pro_analytics"
+    const val DASHBOARD_PRAYER_TIMES = "dashboard_prayer_times"
+    const val DASHBOARD_MONTHLY_KPIS = "dashboard_monthly_kpis"
+    const val DASHBOARD_RECENT_RECORDS = "dashboard_recent_records"
+
+    const val CALENDAR_GRID = "calendar_grid"
+    const val CALENDAR_SELECTED_DAY = "calendar_selected_day"
+
+    const val REPORTS_ACTIONS = "reports_actions"
+    const val REPORTS_ANALYTICS = "reports_analytics"
+    const val REPORTS_AGGREGATE = "reports_aggregate"
+    const val REPORTS_RECORDS = "reports_records"
+}
+
+@Serializable
+enum class ChartBarStyle(val titleFa: String, val cornerDp: Int) {
+    ROUNDED("گرد استاندارد", 6),
+    PILL("کپسولی نرم", 14),
+    SHARP("تیز و اداری", 2),
+}
+
+@Serializable
+enum class ChartColorPalette(val titleFa: String) {
+    THEME_DEFAULT("هماهنگ با پوسته"),
+    OCEAN_TEAL("فیروزه‌ای و اقیانوسی"),
+    EMERALD_AMBER("زمردی و کهربایی"),
+    VIOLET_ROSE("بنفش و سرخابی"),
+}
+
+@Serializable
+enum class ChartHeightMode(val titleFa: String, val heightDp: Int) {
+    COMPACT("فشرده", 92),
+    STANDARD("استاندارد", 112),
+    TALL("بزرگ و تحلیلی", 148),
+}
+
+@Serializable
+data class ChartStyleSettings(
+    val barStyle: ChartBarStyle = ChartBarStyle.ROUNDED,
+    val colorPalette: ChartColorPalette = ChartColorPalette.THEME_DEFAULT,
+    val showGridLines: Boolean = true,
+    val showLegend: Boolean = true,
+    val showOvertimeOverlay: Boolean = true,
+    val heightMode: ChartHeightMode = ChartHeightMode.STANDARD,
+)
 
 @Serializable
 data class ProEntitlement(
@@ -356,6 +433,7 @@ data class WorkSettings(
     val prayer: PrayerSettings = PrayerSettings(),
     val appLock: AppLockSettings = AppLockSettings(),
     val updateState: UpdateSettings = UpdateSettings(),
+    val chartStyle: ChartStyleSettings = ChartStyleSettings(),
 ) {
     fun requiredMinutesForDay(
         date: JalaliDate,
