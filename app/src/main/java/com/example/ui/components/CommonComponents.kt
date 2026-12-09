@@ -568,6 +568,7 @@ fun AttendanceRecordCard(
 fun ConfirmActionDialog(
     title: String,
     message: String,
+    modifier: Modifier = Modifier,
     confirmText: String = "تایید و حذف",
     dismissText: String = "انصراف",
     isDestructive: Boolean = true,
@@ -582,6 +583,7 @@ fun ConfirmActionDialog(
         titleContentColor = colors.onSurface,
         textContentColor = colors.onSurfaceVariant,
         shape = RoundedCornerShape(maxOf(16.dp, appearance.cardCorner)),
+        modifier = modifier,
         title = { Text(text = title, fontWeight = FontWeight.Bold) },
         text = { Text(text = message, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {

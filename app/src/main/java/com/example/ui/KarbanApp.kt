@@ -598,20 +598,19 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
         } else {
             "آیا می‌خواهید از برنامه کاربان خارج شوید؟ تمامی اطلاعات ذخیره شده ایمن هستند."
         }
-        Box(modifier = Modifier.testTag("exit_confirm_dialog")) {
-            ConfirmActionDialog(
-                title = "خروج از برنامه",
-                message = exitMessage,
-                confirmText = "خروج",
-                dismissText = "ماندن",
-                isDestructive = false,
-                onConfirm = {
-                    showExitConfirmDialog = false
-                    context.findHostActivity()?.finish()
-                },
-                onDismiss = { showExitConfirmDialog = false },
-            )
-        }
+        ConfirmActionDialog(
+            title = "خروج از برنامه",
+            message = exitMessage,
+            modifier = Modifier.testTag("exit_confirm_dialog"),
+            confirmText = "خروج",
+            dismissText = "ماندن",
+            isDestructive = false,
+            onConfirm = {
+                showExitConfirmDialog = false
+                context.findHostActivity()?.finish()
+            },
+            onDismiss = { showExitConfirmDialog = false },
+        )
     }
 
     val isIdleForRatingPrompt = shouldShowRatingPrompt &&

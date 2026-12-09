@@ -178,7 +178,7 @@ fun InAppUpdateBanner(
         color = karbanCardColor(colors.secondaryContainer),
         shape = RoundedCornerShape(appearance.cardCorner),
         border = karbanThemedBorder(colors.secondary.copy(alpha = 0.45f)),
-        shadowElevation = appearance.cardElevation,
+        shadowElevation = appearance.cardShadowElevation,
         modifier = modifier
             .fillMaxWidth()
             .testTag("in_app_update_banner"),
@@ -414,7 +414,7 @@ fun ProCategoryLockScreenCard(
         color = karbanCardColor(colors.surface),
         shape = RoundedCornerShape(appearance.cardCorner),
         border = karbanThemedBorder(colors.proGold.copy(alpha = 0.45f)),
-        shadowElevation = appearance.cardElevation,
+        shadowElevation = appearance.cardShadowElevation,
         modifier = modifier
             .fillMaxWidth()
             .testTag("pro_category_lock_card"),
@@ -520,7 +520,7 @@ fun ProFeatureLockedCard(
         color = karbanCardColor(colors.surface),
         shape = RoundedCornerShape(appearance.cardCorner),
         border = karbanThemedBorder(colors.outlineVariant),
-        shadowElevation = appearance.cardElevation,
+        shadowElevation = appearance.cardShadowElevation,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onUpgradeClick)

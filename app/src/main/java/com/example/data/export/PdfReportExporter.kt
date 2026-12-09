@@ -9,12 +9,14 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.domain.calculation.SalaryCalculator
 import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
+import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.WorkSettings
 import java.io.OutputStream
 
@@ -30,6 +32,7 @@ object PdfReportExporter {
         periodTitle: String,
         dateFormat: JalaliDateFormat,
         settings: WorkSettings,
+        salarySnapshots: List<SalarySnapshot> = emptyList(),
     ) {
         val baseTypeface = ResourcesCompat.getFont(context, R.font.vazirmatn) ?: Typeface.DEFAULT
         val boldTypeface = Typeface.create(baseTypeface, Typeface.BOLD)
@@ -151,7 +154,34 @@ object PdfReportExporter {
                 textSize = 9.5f
             }
             canvas.drawText(extraLine, rightEdge, y + 12f, textPaint)
-            y += 28f
+            y += 22f
+
+            val earningsSummary = SalaryCalculator.summarizePeriod(
+                label = periodTitle,
+                records = summary.records,
+                snapshots = salarySnapshots,
+                fallbackSettings = settings.salary,
+            )
+            if (earningsSummary.hasSalaryConfigured) {
+                val salaryLine =
+                    "برآورد تقریبی حقوق دوره: ${
+                        SalaryCalculator.formatCurrencyFa(earningsSummary.totalEarnings, settings.salary.currencyLabel)
+                    }  (عادی ${
+                        SalaryCalculator.formatCurrencyFa(earningsSummary.normalEarnings, settings.salary.currencyLabel)
+                    } • اضافه‌کار ${
+                        SalaryCalculator.formatCurrencyFa(earningsSummary.overtimeEarnings, settings.salary.currencyLabel)
+                    })"
+                textPaint.apply {
+                    textAlign = Paint.Align.RIGHT
+                    color = Color.parseColor("#0F766E")
+                    typeface = boldTypeface
+                    textSize = 9.5f
+                }
+                canvas.drawText(salaryLine, rightEdge, y + 10f, textPaint)
+                y += 18f
+            } else {
+                y += 6f
+            }
 
             val columns = listOf(
                 "تاریخ" to 0.19f,

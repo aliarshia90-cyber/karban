@@ -527,6 +527,7 @@ class KarbanUiVerificationRobolectricTest {
         composeRule.waitForIdle()
         scrollToTag("font_option_elegant")
         composeRule.onNodeWithTag("font_option_elegant").assertIsDisplayed()
+        scrollToTag("settings_category_back_button")
         composeRule.onNodeWithTag("settings_category_back_button").performClick()
         composeRule.waitForIdle()
 

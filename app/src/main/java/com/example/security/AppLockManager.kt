@@ -22,7 +22,23 @@ data class GeneratedPinCredentials(
     val recoverySalt: String,
 )
 
+data class GeneratedPatternCredentials(
+    val patternHash: String,
+    val patternSalt: String,
+    val recoveryCodePlain: String,
+    val recoveryHash: String,
+    val recoverySalt: String,
+)
+
+data class LockoutEvaluation(
+    val isLockedOut: Boolean,
+    val remainingSeconds: Long,
+)
+
 object AppLockManager {
+    const val FREE_ATTEMPTS_BEFORE_LOCKOUT = 5
+    private const val BASE_LOCKOUT_MILLIS = 30_000L
+    private const val MAX_LOCKOUT_MILLIS = 5 * 60_000L
     private const val PBKDF2_ITERATIONS = 10_000
     private const val RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val secureRandom = SecureRandom()
@@ -81,6 +97,15 @@ object AppLockManager {
         return normalized.length in 4..8 && normalized.all { it in '0'..'9' }
     }
 
+    fun isValidPatternNodes(nodes: List<Int>): Boolean {
+        if (nodes.size < 4 || nodes.size > 9) return false
+        if (nodes.any { it !in 0..8 }) return false
+        return nodes.distinct().size == nodes.size
+    }
+
+    private fun serializePatternNodes(nodes: List<Int>): String =
+        nodes.joinToString("-")
+
     suspend fun createPinCredentials(pin: String): GeneratedPinCredentials {
         val normalizedPin = PersianFormatters.toLatinDigits(pin.trim())
         require(isValidPinFormat(normalizedPin)) { "کد پین باید بین ۴ تا ۸ رقم باشد." }
@@ -101,12 +126,38 @@ object AppLockManager {
         )
     }
 
+    suspend fun createPatternCredentials(nodes: List<Int>): GeneratedPatternCredentials {
+        require(isValidPatternNodes(nodes)) { "الگو باید حداقل ۴ نقطه متمایز داشته باشد." }
+
+        val patternSalt = generateSaltHex()
+        val patternHash = hashSecret(serializePatternNodes(nodes), patternSalt)
+
+        val recoveryPlain = generateRecoveryCode()
+        val recoverySalt = generateSaltHex()
+        val recoveryHash = hashSecret(normalizeRecoveryCode(recoveryPlain), recoverySalt)
+
+        return GeneratedPatternCredentials(
+            patternHash = patternHash,
+            patternSalt = patternSalt,
+            recoveryCodePlain = recoveryPlain,
+            recoveryHash = recoveryHash,
+            recoverySalt = recoverySalt,
+        )
+    }
+
     suspend fun verifyPin(pin: String, settings: AppLockSettings): Boolean {
         if (!settings.hasPinConfigured) return false
         val normalized = PersianFormatters.toLatinDigits(pin.trim())
         if (!isValidPinFormat(normalized)) return false
         val actual = hashSecret(normalized, settings.pinSalt)
         return constantTimeEqualHex(settings.pinHash, actual)
+    }
+
+    suspend fun verifyPattern(nodes: List<Int>, settings: AppLockSettings): Boolean {
+        if (!settings.hasPatternConfigured) return false
+        if (!isValidPatternNodes(nodes)) return false
+        val actual = hashSecret(serializePatternNodes(nodes), settings.patternSalt)
+        return constantTimeEqualHex(settings.patternHash, actual)
     }
 
     suspend fun verifyRecoveryCode(inputCode: String, settings: AppLockSettings): Boolean {
@@ -117,12 +168,45 @@ object AppLockManager {
         return constantTimeEqualHex(settings.recoveryHash, actual)
     }
 
+    fun recordFailedAttempt(
+        settings: AppLockSettings,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): AppLockSettings {
+        val nextAttempts = settings.failedAttempts + 1
+        val nextLockoutUntil = if (nextAttempts >= FREE_ATTEMPTS_BEFORE_LOCKOUT) {
+            val exponent = (nextAttempts - FREE_ATTEMPTS_BEFORE_LOCKOUT).coerceAtMost(4)
+            val duration = (BASE_LOCKOUT_MILLIS shl exponent).coerceAtMost(MAX_LOCKOUT_MILLIS)
+            maxOf(settings.lockoutUntilMillis, nowMillis + duration)
+        } else {
+            settings.lockoutUntilMillis
+        }
+        return settings.copy(
+            failedAttempts = nextAttempts,
+            lockoutUntilMillis = nextLockoutUntil,
+        )
+    }
+
+    fun resetFailedAttempts(settings: AppLockSettings): AppLockSettings =
+        settings.copy(failedAttempts = 0, lockoutUntilMillis = 0L)
+
+    fun evaluateLockout(
+        settings: AppLockSettings,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): LockoutEvaluation {
+        val remainingMillis = settings.lockoutUntilMillis - nowMillis
+        if (remainingMillis <= 0L) {
+            return LockoutEvaluation(isLockedOut = false, remainingSeconds = 0L)
+        }
+        val remainingSeconds = (remainingMillis + 999L) / 1000L
+        return LockoutEvaluation(isLockedOut = true, remainingSeconds = remainingSeconds)
+    }
+
     fun shouldLockOnResume(
         lastBackgroundMillis: Long,
         nowMillis: Long,
         settings: AppLockSettings,
     ): Boolean {
-        if (!settings.isEnabled || !settings.hasPinConfigured) return false
+        if (!settings.isEnabled || !settings.hasActiveCredentialConfigured) return false
         if (lastBackgroundMillis <= 0L) return true
         val elapsed = maxOf(0L, nowMillis - lastBackgroundMillis)
         val threshold = maxOf(0, settings.lockTimeoutSeconds) * 1000L

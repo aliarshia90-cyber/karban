@@ -75,12 +75,16 @@ object PersianFormatters {
         return sb.toString()
     }
 
+    fun toEnglishDigits(input: String): String = toLatinDigits(input)
+
     fun formatTimeOfDay(totalMinutes: Int): String {
         val normalized = ((totalMinutes % 1440) + 1440) % 1440
         val h = normalized / 60
         val m = normalized % 60
         return toPersianDigits(String.format(Locale.US, "%02d:%02d", h, m))
     }
+
+    fun formatMinutesAsClock(totalMinutes: Int): String = formatTimeOfDay(totalMinutes)
 
     fun formatDurationCompact(totalMinutes: Int): String {
         val safe = maxOf(0, totalMinutes)
@@ -210,6 +214,8 @@ data class JalaliDate(
             JalaliDateFormat.WEEKDAY_FULL -> "${weekdayName()}، $dayNoPad $monthName $y"
         }
     }
+
+    fun formatNumeric(): String = format(JalaliDateFormat.NUMERIC_SLASH)
 
     fun plusDays(days: Int): JalaliDate =
         fromJulianDayNumber(toJulianDayNumber() + days)
