@@ -65,10 +65,15 @@ import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
+import com.example.domain.model.SalarySnapshot
 import com.example.ui.components.AttendanceRecordCard
 import com.example.ui.components.ChartBarEntry
+import com.example.ui.components.ChartDataPoint
+import com.example.ui.components.ChartTypeSelectorRow
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.KarbanChartType
+import com.example.ui.components.KarbanUnifiedChart
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProFeatureLockedCard
 import com.example.ui.components.WorkTrendBarChart
@@ -96,6 +101,8 @@ fun ReportsScreen(
     uiState: ReportsUiState,
     isProUnlocked: Boolean,
     collapsedCards: Set<String>,
+    allRecords: List<AttendanceRecord> = emptyList(),
+    salarySnapshots: List<SalarySnapshot> = emptyList(),
     onToggleCardCollapsed: (String) -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
@@ -104,6 +111,7 @@ fun ReportsScreen(
     onExportPdf: (MonthlyReportSummary, String) -> Unit,
     onExportExcel: (MonthlyReportSummary, String) -> Unit,
     onRequestImportFile: () -> Unit,
+    onOpenSalarySettings: () -> Unit = {},
     onOpenProUpgrade: () -> Unit,
     onEditRecord: (AttendanceRecord) -> Unit,
     onDeleteRecord: (Long) -> Unit,
@@ -112,6 +120,7 @@ fun ReportsScreen(
     val appearance = LocalKarbanAppearance.current
     var activeFilter by remember { mutableStateOf(ReportFilter.ALL) }
     var periodView by remember { mutableStateOf(ReportPeriodView.MONTHLY) }
+    var proChartType by remember { mutableStateOf(KarbanChartType.GRADIENT_BAR) }
     var pendingDelete by remember { mutableStateOf<AttendanceRecord?>(null) }
 
     val summary = uiState.summary
@@ -296,6 +305,38 @@ fun ReportsScreen(
             }
         }
 
+        // FREE Salary & Estimated Earnings Report Card
+        item {
+            ReportsSalarySummaryCard(
+                year = uiState.year,
+                month = uiState.month,
+                periodTitle = periodTitle,
+                summary = summary,
+                settings = uiState.settings,
+                salarySnapshots = salarySnapshots,
+                collapsedCards = collapsedCards,
+                onToggleCardCollapsed = onToggleCardCollapsed,
+                onOpenSalarySettings = onOpenSalarySettings,
+            )
+        }
+
+        // PRO Period Comparison & Custom Jalali Date Range Card
+        item {
+            ReportsPeriodComparisonCard(
+                year = uiState.year,
+                month = uiState.month,
+                periodTitle = periodTitle,
+                currentSummary = summary,
+                allRecords = allRecords.ifEmpty { summary.records },
+                settings = uiState.settings,
+                salarySnapshots = salarySnapshots,
+                isProUnlocked = isProUnlocked,
+                collapsedCards = collapsedCards,
+                onToggleCardCollapsed = onToggleCardCollapsed,
+                onOpenProUpgrade = onOpenProUpgrade,
+            )
+        }
+
         // Pro Analytics Card (Independently Collapsible)
         item {
             CollapsibleSectionCard(
@@ -351,39 +392,56 @@ fun ReportsScreen(
                             onUpgradeClick = onOpenProUpgrade,
                         )
                     } else {
+                        ChartTypeSelectorRow(
+                            selectedType = proChartType,
+                            availableTypes = KarbanChartType.entries,
+                            isProUnlocked = true,
+                            onSelectType = { proChartType = it },
+                            onLockedClick = onOpenProUpgrade,
+                            testTagPrefix = "reports_pro_chart_type",
+                        )
+
                         when (periodView) {
                             ReportPeriodView.DAILY -> {
-                                WorkTrendBarChart(
-                                    entries = dailyTrend.map { pt ->
-                                        ChartBarEntry(
+                                KarbanUnifiedChart(
+                                    chartType = proChartType,
+                                    points = dailyTrend.map { pt ->
+                                        ChartDataPoint(
                                             label = pt.day.toString(),
-                                            primaryMinutes = pt.workMinutes,
-                                            secondaryMinutes = pt.overtimeMinutes,
+                                            primaryValue = pt.workMinutes.toFloat(),
+                                            secondaryValue = pt.overtimeMinutes.toFloat(),
+                                            valueLabel = PersianFormatters.formatDurationCompact(pt.workMinutes),
+                                            secondaryLabel = if (pt.overtimeMinutes > 0) "+${PersianFormatters.formatDurationCompact(pt.overtimeMinutes)}" else "",
                                         )
                                     },
-                                    primaryColor = colors.chartWork,
-                                    secondaryColor = colors.chartOvertime,
                                     primaryLegend = "کارکرد روزانه",
                                     secondaryLegend = "اضافه‌کاری",
+                                    primaryColor = colors.chartWork,
+                                    secondaryColor = colors.chartOvertime,
                                     chartStyle = uiState.settings.chartStyle,
                                     isProUnlocked = true,
+                                    testTagPrefix = "reports_pro_daily_chart",
                                 )
                             }
                             ReportPeriodView.WEEKLY -> {
-                                WorkTrendBarChart(
-                                    entries = weeklyStats.mapIndexed { i, w ->
-                                        ChartBarEntry(
+                                KarbanUnifiedChart(
+                                    chartType = proChartType,
+                                    points = weeklyStats.mapIndexed { i, w ->
+                                        ChartDataPoint(
                                             label = "هفته ${i + 1}",
-                                            primaryMinutes = w.totalWorkMinutes,
-                                            secondaryMinutes = w.totalOvertimeMinutes,
+                                            primaryValue = w.totalWorkMinutes.toFloat(),
+                                            secondaryValue = w.totalOvertimeMinutes.toFloat(),
+                                            valueLabel = PersianFormatters.formatDurationCompact(w.totalWorkMinutes),
+                                            secondaryLabel = if (w.totalOvertimeMinutes > 0) "+${PersianFormatters.formatDurationCompact(w.totalOvertimeMinutes)}" else "",
                                         )
                                     },
-                                    primaryColor = colors.chartWork,
-                                    secondaryColor = colors.chartOvertime,
                                     primaryLegend = "کارکرد هفتگی",
                                     secondaryLegend = "اضافه‌کاری",
+                                    primaryColor = colors.chartWork,
+                                    secondaryColor = colors.chartOvertime,
                                     chartStyle = uiState.settings.chartStyle,
                                     isProUnlocked = true,
+                                    testTagPrefix = "reports_pro_weekly_chart",
                                 )
                                 HorizontalDivider(color = colors.outlineVariant)
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -430,19 +488,21 @@ fun ReportsScreen(
                                 }
                             }
                             ReportPeriodView.MONTHLY -> {
-                                WorkTrendBarChart(
-                                    entries = listOf(
-                                        ChartBarEntry("کارکرد", summary.totalWorkMinutes),
-                                        ChartBarEntry("اضافه", summary.totalOvertimeMinutes),
-                                        ChartBarEntry("کسری", summary.totalShortageMinutes),
-                                        ChartBarEntry("تاخیر", summary.totalLatenessMinutes),
+                                KarbanUnifiedChart(
+                                    chartType = proChartType,
+                                    points = listOf(
+                                        ChartDataPoint("کارکرد", summary.totalWorkMinutes.toFloat(), 0f, PersianFormatters.formatDurationCompact(summary.totalWorkMinutes), colorOverride = colors.chartWork),
+                                        ChartDataPoint("اضافه", summary.totalOvertimeMinutes.toFloat(), 0f, PersianFormatters.formatDurationCompact(summary.totalOvertimeMinutes), colorOverride = colors.chartOvertime),
+                                        ChartDataPoint("کسری", summary.totalShortageMinutes.toFloat(), 0f, PersianFormatters.formatDurationCompact(summary.totalShortageMinutes), colorOverride = colors.chartShortage),
+                                        ChartDataPoint("تاخیر", summary.totalLatenessMinutes.toFloat(), 0f, PersianFormatters.formatDurationCompact(summary.totalLatenessMinutes), colorOverride = colors.chartLateness),
                                     ),
-                                    primaryColor = colors.chartWork,
-                                    secondaryColor = colors.chartOvertime,
                                     primaryLegend = "مقایسه ساعت‌های ماه",
                                     secondaryLegend = "اضافه‌کاری",
+                                    primaryColor = colors.chartWork,
+                                    secondaryColor = colors.chartOvertime,
                                     chartStyle = uiState.settings.chartStyle,
                                     isProUnlocked = true,
+                                    testTagPrefix = "reports_pro_monthly_chart",
                                 )
                             }
                         }
@@ -702,7 +762,7 @@ private fun AggregateStatCell(
 }
 
 @Composable
-private fun ReportKeyValueRow(
+internal fun ReportKeyValueRow(
     label: String,
     value: String,
     accent: Color,

@@ -106,9 +106,10 @@ fun OneTimeProPreviewBanner(
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
     Surface(
-        color = colors.proGoldContainer,
+        color = karbanCardColor(colors.proGoldContainer),
         shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.proGold.copy(alpha = 0.45f)),
+        border = karbanThemedBorder(colors.proGold.copy(alpha = 0.45f)),
+        shadowElevation = appearance.cardShadowElevation,
         modifier = modifier
             .fillMaxWidth()
             .testTag("one_time_pro_preview_banner"),
@@ -174,9 +175,10 @@ fun InAppUpdateBanner(
     val versionFa = PersianFormatters.toPersianDigits(updateInfo.latestVersionName)
 
     Surface(
-        color = colors.secondaryContainer,
+        color = karbanCardColor(colors.secondaryContainer),
         shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.secondary.copy(alpha = 0.45f)),
+        border = karbanThemedBorder(colors.secondary.copy(alpha = 0.45f)),
+        shadowElevation = appearance.cardElevation,
         modifier = modifier
             .fillMaxWidth()
             .testTag("in_app_update_banner"),
@@ -409,9 +411,10 @@ fun ProCategoryLockScreenCard(
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
     Surface(
-        color = colors.surface,
+        color = karbanCardColor(colors.surface),
         shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.proGold.copy(alpha = 0.45f)),
+        border = karbanThemedBorder(colors.proGold.copy(alpha = 0.45f)),
+        shadowElevation = appearance.cardElevation,
         modifier = modifier
             .fillMaxWidth()
             .testTag("pro_category_lock_card"),
@@ -514,9 +517,10 @@ fun ProFeatureLockedCard(
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
     Surface(
-        color = colors.surface,
+        color = karbanCardColor(colors.surface),
         shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+        border = karbanThemedBorder(colors.outlineVariant),
+        shadowElevation = appearance.cardElevation,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onUpgradeClick)

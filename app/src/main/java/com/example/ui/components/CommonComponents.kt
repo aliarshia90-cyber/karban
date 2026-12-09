@@ -70,9 +70,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.JALALI_WEEKDAY_SHORT_NAMES
 import com.example.domain.jalali.JalaliDate
@@ -80,10 +82,67 @@ import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.RecordType
+import com.example.ui.theme.KarbanAppearanceConfig
+import com.example.ui.theme.KarbanColorTokens
+import com.example.ui.theme.KarbanThemeVisualStyle
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
 import com.example.ui.theme.SemanticColors
 import kotlin.math.ceil
+
+@Composable
+fun karbanThemedBorder(
+    colors: KarbanColorTokens = LocalKarbanColors.current,
+    appearance: KarbanAppearanceConfig = LocalKarbanAppearance.current,
+    accentOverride: Color? = null,
+): BorderStroke {
+    val borderColor = when {
+        accentOverride != null -> accentOverride
+        appearance.visualStyle == KarbanThemeVisualStyle.GLASS -> colors.glassBorderHighlight
+        else -> colors.outlineVariant.copy(alpha = appearance.cardBorderColorAlpha)
+    }
+    return BorderStroke(appearance.cardBorderWidth, borderColor)
+}
+
+@Composable
+fun karbanThemedBorder(
+    accentColor: Color,
+    colors: KarbanColorTokens = LocalKarbanColors.current,
+    appearance: KarbanAppearanceConfig = LocalKarbanAppearance.current,
+): BorderStroke = karbanThemedBorder(colors = colors, appearance = appearance, accentOverride = accentColor)
+
+@Composable
+fun karbanCardColor(
+    colors: KarbanColorTokens = LocalKarbanColors.current,
+    appearance: KarbanAppearanceConfig = LocalKarbanAppearance.current,
+): Color = colors.surface.copy(alpha = appearance.cardSurfaceAlpha)
+
+@Composable
+fun karbanCardColor(
+    baseColor: Color,
+    appearance: KarbanAppearanceConfig = LocalKarbanAppearance.current,
+): Color = baseColor.copy(alpha = appearance.cardSurfaceAlpha)
+
+@Composable
+fun KarbanThemedCardSurface(
+    modifier: Modifier = Modifier,
+    shapeCorner: Dp? = null,
+    borderAccent: Color? = null,
+    content: @Composable () -> Unit,
+) {
+    val colors = LocalKarbanColors.current
+    val appearance = LocalKarbanAppearance.current
+    val corner = shapeCorner ?: appearance.cardCorner
+    Surface(
+        color = karbanCardColor(colors, appearance),
+        shape = RoundedCornerShape(corner),
+        border = karbanThemedBorder(colors, appearance, borderAccent),
+        tonalElevation = if (appearance.visualStyle == KarbanThemeVisualStyle.MINIMAL) 0.dp else 1.dp,
+        shadowElevation = appearance.cardShadowElevation,
+        modifier = modifier,
+        content = content,
+    )
+}
 
 fun getRecordAccentColor(recordType: RecordType): Color = when (recordType) {
     RecordType.WORK -> SemanticColors.Work
@@ -104,11 +163,12 @@ fun getRecordIcon(recordType: RecordType): ImageVector = when (recordType) {
 @Composable
 fun RecordTypeBadge(recordType: RecordType) {
     val color = getRecordAccentColor(recordType)
+    val appearance = LocalKarbanAppearance.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(maxOf(6.dp, appearance.buttonCorner - 4.dp)))
             .background(color.copy(alpha = 0.13f))
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
@@ -232,10 +292,7 @@ fun CollapsibleSectionCard(
     } else {
         subtitle
     }
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("card_$cardId"),
@@ -303,20 +360,25 @@ fun AttendanceRecordCard(
     val accent = getRecordAccentColor(record.recordType)
     val arr = record.arrivalMinutes?.let { PersianFormatters.formatTimeOfDay(it) } ?: "--:--"
     val dep = record.departureMinutes?.let { PersianFormatters.formatTimeOfDay(it) } ?: "--:--"
+    val isIncomplete = WorkCalculator.isIncompleteWorkRecord(record)
 
     val extras = buildList {
-        if (record.breakMinutes > 0) {
+        if (record.breakStartMinutes != null && record.breakEndMinutes != null) {
+            add(
+                "بازه استراحت: ${PersianFormatters.formatTimeOfDay(record.breakStartMinutes)} تا ${PersianFormatters.formatTimeOfDay(record.breakEndMinutes)} (${PersianFormatters.toPersianDigits(record.breakMinutes)} دق)"
+            )
+        } else if (record.breakMinutes > 0) {
             add("استراحت: ${PersianFormatters.toPersianDigits(record.breakMinutes)} دقیقه")
+        }
+        if (record.isManualEntry) {
+            add("ثبت دستی")
         }
         if (record.isManualOverride) {
             add("اصلاح دستی")
         }
     }
 
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -337,18 +399,48 @@ fun AttendanceRecordCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     RecordTypeBadge(recordType = record.recordType)
+                    if (record.isManualEntry) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.secondaryContainer)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "ثبت دستی",
+                                color = colors.onSecondaryContainer,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    if (isIncomplete) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.errorContainer)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "ثبت ناقص",
+                                color = colors.onErrorContainer,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                     if (record.isDemoData) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(colors.tertiaryContainer)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 text = "آزمایشی",
@@ -489,7 +581,7 @@ fun ConfirmActionDialog(
         containerColor = colors.surface,
         titleContentColor = colors.onSurface,
         textContentColor = colors.onSurfaceVariant,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(maxOf(16.dp, appearance.cardCorner)),
         title = { Text(text = title, fontWeight = FontWeight.Bold) },
         text = { Text(text = message, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {

@@ -506,8 +506,8 @@ class BazaarBillingRobolectricTest {
     @Test
     fun buildMetadataMatchesReleaseVersionAndBazaarProductConfiguration() {
         assertEquals("com.aistudio.karban.hrxmpq", BuildConfig.APPLICATION_ID)
-        assertEquals(7, BuildConfig.VERSION_CODE)
-        assertEquals("1.3.2", BuildConfig.VERSION_NAME)
+        assertEquals(8, BuildConfig.VERSION_CODE)
+        assertEquals("1.4.0", BuildConfig.VERSION_NAME)
         assertEquals("karban_pro_lifetime", BuildConfig.KARBAN_BAZAAR_PRO_PRODUCT_ID)
         assertEquals("bazaar", BuildConfig.KARBAN_BILLING_STORE)
     }

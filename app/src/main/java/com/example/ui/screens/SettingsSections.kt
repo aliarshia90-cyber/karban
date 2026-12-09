@@ -65,6 +65,7 @@ import com.example.domain.model.AudioSettings
 import com.example.domain.model.PrayerSettings
 import com.example.domain.model.ReminderSettings
 import com.example.domain.model.ThemeMode
+import com.example.ui.components.KarbanThemedCardSurface
 import com.example.ui.components.PersianTimePickerDialog
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.theme.LocalKarbanAppearance
@@ -757,10 +758,7 @@ fun SettingsSectionCard(
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(

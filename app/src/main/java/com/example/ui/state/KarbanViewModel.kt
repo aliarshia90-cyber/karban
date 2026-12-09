@@ -20,6 +20,8 @@ import com.example.data.repository.AttendanceRepository
 import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
+import com.example.domain.model.AppFontOption
+import com.example.domain.model.AppFontScaleOption
 import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AttendanceRecord
@@ -30,6 +32,7 @@ import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
+import com.example.domain.model.LockMethod
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.OvertimeRule
 import com.example.domain.model.PrayerSettings
@@ -37,11 +40,14 @@ import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.RatingPromptState
 import com.example.domain.model.ReminderSettings
+import com.example.domain.model.SalarySettings
+import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
 import com.example.domain.pro.ProEntitlementVerifier
 import com.example.notifications.KarbanAlarmScheduler
 import com.example.security.AppLockManager
+import com.example.security.GeneratedPatternCredentials
 import com.example.security.GeneratedPinCredentials
 import com.example.update.RemoteUpdateInfo
 import com.example.update.UpdateCheckResult
@@ -175,6 +181,12 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     val customAlarms: StateFlow<List<CustomAlarm>> = repository.alarmsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        emptyList(),
+    )
+
+    val salarySnapshots: StateFlow<List<SalarySnapshot>> = repository.salarySnapshotsFlow.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
         emptyList(),
@@ -338,7 +350,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
             val proAccessible = purchased || previewGranted || debugOverride
             if (!initialStateChecked) {
                 initialStateChecked = true
-                _isAppLocked.value = proAccessible && s.appLock.isEnabled && s.appLock.hasPinConfigured
+                _isAppLocked.value = proAccessible && s.appLock.isEnabled && s.appLock.hasActiveCredentialConfigured
                 _showSplashIntro.value = !s.hasSeenIntro
             }
             _todayPrayerTimes.value = repository.getOrCalculatePrayerTimes(_today.value, s.prayer)
@@ -413,6 +425,25 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     fun unlockApp() {
         _isAppLocked.value = false
+        mutateSettings { s ->
+            if (s.appLock.failedAttempts != 0 || s.appLock.lockoutUntilMillis != 0L) {
+                s.copy(appLock = AppLockManager.resetFailedAttempts(s.appLock))
+            } else {
+                s
+            }
+        }
+    }
+
+    fun recordAppLockFailedAttempt() = mutateSettings { s ->
+        s.copy(appLock = AppLockManager.recordFailedAttempt(s.appLock))
+    }
+
+    fun resetAppLockFailedAttempts() = mutateSettings { s ->
+        if (s.appLock.failedAttempts != 0 || s.appLock.lockoutUntilMillis != 0L) {
+            s.copy(appLock = AppLockManager.resetFailedAttempts(s.appLock))
+        } else {
+            s
+        }
     }
 
     fun finishSplashIntro() {
@@ -494,8 +525,32 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setThemeMode(mode: ThemeMode) = mutateSettings { it.copy(themeMode = mode) }
     fun setAppThemeOption(option: AppThemeOption) = mutateSettings { it.copy(appThemeOption = option) }
+    fun setFontOption(option: AppFontOption) = mutateSettings { it.copy(fontOption = option) }
+    fun setFontScale(scale: AppFontScaleOption) = mutateSettings { it.copy(fontScale = scale) }
     fun setCornerStyle(style: AppearanceCornerStyle) = mutateSettings { it.copy(cornerStyle = style) }
     fun setCompactCards(compact: Boolean) = mutateSettings { it.copy(compactCards = compact) }
+
+    fun updateSalarySettings(
+        newSalary: SalarySettings,
+        effectiveFromDate: JalaliDate = JalaliDate.today(),
+        note: String = "",
+    ) {
+        viewModelScope.launch {
+            repository.updateSalarySettingsWithSnapshot(
+                newSalary = newSalary,
+                effectiveFromDate = effectiveFromDate,
+                note = note,
+            )
+            audioManager.playSuccess()
+            showSnackbar("تنظیمات حقوق و تاریخچه نرخ با موفقیت ذخیره شد.")
+        }
+    }
+
+    fun deleteSalarySnapshot(id: Long) {
+        viewModelScope.launch {
+            repository.deleteSalarySnapshot(id)
+        }
+    }
 
     fun updateChartStyle(transform: (ChartStyleSettings) -> ChartStyleSettings) = mutateSettings {
         it.copy(chartStyle = transform(it.chartStyle))
@@ -660,12 +715,34 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         s.copy(
             appLock = s.appLock.copy(
                 isEnabled = true,
+                lockMethod = LockMethod.PIN,
                 pinHash = creds.pinHash,
                 pinSalt = creds.pinSalt,
                 recoveryHash = creds.recoveryHash,
                 recoverySalt = creds.recoverySalt,
+                failedAttempts = 0,
+                lockoutUntilMillis = 0L,
             )
         )
+    }
+
+    fun setNewAppLockPattern(creds: GeneratedPatternCredentials) = mutateSettings { s ->
+        s.copy(
+            appLock = s.appLock.copy(
+                isEnabled = true,
+                lockMethod = LockMethod.PATTERN,
+                patternHash = creds.patternHash,
+                patternSalt = creds.patternSalt,
+                recoveryHash = creds.recoveryHash,
+                recoverySalt = creds.recoverySalt,
+                failedAttempts = 0,
+                lockoutUntilMillis = 0L,
+            )
+        )
+    }
+
+    fun setAppLockMethod(method: LockMethod) = mutateSettings { s ->
+        s.copy(appLock = s.appLock.copy(lockMethod = method))
     }
 
     fun setAppLockEnabled(enabled: Boolean) = mutateSettings { s ->
@@ -691,20 +768,32 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         holidays = holidaysList.value,
         settings = settings.value,
         customAlarms = customAlarms.value,
+        salarySnapshots = salarySnapshots.value,
     )
 
     fun buildMonthlyCsv(
         summary: MonthlyReportSummary,
         dateFormat: JalaliDateFormat,
         workSettings: WorkSettings,
-    ): String = BackupAndExportManager.exportMonthlyReportCsv(summary, dateFormat, workSettings)
+    ): String = BackupAndExportManager.exportMonthlyReportCsv(
+        summary = summary,
+        dateFormat = dateFormat,
+        settings = workSettings,
+        salarySnapshots = salarySnapshots.value,
+    )
 
     fun buildMonthlyExcelXml(
         summary: MonthlyReportSummary,
         periodTitle: String,
         dateFormat: JalaliDateFormat,
         workSettings: WorkSettings,
-    ): String = BackupAndExportManager.exportExcelXml(summary, periodTitle, dateFormat, workSettings)
+    ): String = BackupAndExportManager.exportExcelXml(
+        summary = summary,
+        periodTitle = periodTitle,
+        dateFormat = dateFormat,
+        settings = workSettings,
+        salarySnapshots = salarySnapshots.value,
+    )
 
     fun writeTextToUri(uri: Uri, content: String, successMessage: String) {
         viewModelScope.launch {
@@ -732,6 +821,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         periodTitle: String,
     ) {
         val currentSettings = settings.value
+        val currentSnapshots = salarySnapshots.value
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -743,6 +833,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
                             periodTitle = periodTitle,
                             dateFormat = currentSettings.dateFormat,
                             settings = currentSettings,
+                            salarySnapshots = currentSnapshots,
                         )
                         stream.flush()
                     } ?: error("امکان ایجاد فایل PDF وجود ندارد.")
@@ -787,6 +878,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
                 holidays = payload.holidays,
                 settings = payload.settings,
                 customAlarms = payload.customAlarms,
+                salarySnapshots = payload.salarySnapshots,
             )
             audioManager.playSuccess()
             showSnackbar("بازیابی پشتیبان با موفقیت انجام شد.")
@@ -801,6 +893,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
                     holidays = preview.holidays,
                     settings = preview.settings,
                     customAlarms = preview.customAlarms,
+                    salarySnapshots = preview.salarySnapshots,
                 )
             } else {
                 repository.importReportRecords(preview.records)

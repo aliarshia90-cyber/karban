@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -71,6 +75,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -95,6 +101,7 @@ import com.example.security.BiometricLockHelper
 import com.example.ui.components.AppLockGate
 import com.example.ui.components.BazaarRatingDialog
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.karbanCardColor
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.DashboardScreen
@@ -107,6 +114,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashIntroScreen
 import com.example.ui.state.KarbanViewModel
 import com.example.ui.theme.KarbanTheme
+import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
 import com.example.update.UpdateChecker
 
@@ -125,10 +133,17 @@ private enum class SecondaryRoute {
     INTRO_REPLAY,
 }
 
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
 private data class EditorSession(
     val record: AttendanceRecord?,
     val initialDate: JalaliDate,
     val isLeaveMode: Boolean,
+    val isManualMode: Boolean = false,
 )
 
 private data class PendingPdfExport(
@@ -147,6 +162,8 @@ fun KarbanAppRoot(viewModel: KarbanViewModel) {
         cornerStyle = settings.cornerStyle,
         compactCards = settings.compactCards,
         isProUnlocked = isProUnlocked,
+        fontOption = settings.fontOption,
+        fontScale = settings.fontScale,
     ) {
         KarbanShell(viewModel = viewModel)
     }
@@ -157,9 +174,12 @@ fun KarbanAppRoot(viewModel: KarbanViewModel) {
 private fun KarbanShell(viewModel: KarbanViewModel) {
     val context = LocalContext.current
     val colors = LocalKarbanColors.current
+    val appearance = LocalKarbanAppearance.current
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val today by viewModel.today.collectAsStateWithLifecycle()
+    val records by viewModel.records.collectAsStateWithLifecycle()
+    val salarySnapshots by viewModel.salarySnapshots.collectAsStateWithLifecycle()
     val proAccessStatus by viewModel.proAccessStatus.collectAsStateWithLifecycle()
     val isProUnlocked = proAccessStatus.isProAccessible
     val collapsedCards by viewModel.collapsedCards.collectAsStateWithLifecycle()
@@ -182,9 +202,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
     var selectedSettingsCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var secondaryRoute by remember { mutableStateOf(SecondaryRoute.NONE) }
     var editorSession by remember { mutableStateOf<EditorSession?>(null) }
+    var hasUnsavedEditorChanges by remember { mutableStateOf(false) }
     var showThemeMenu by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var showUpdateDetailsDialog by remember { mutableStateOf(false) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
 
     var hasNotificationPermission by remember {
         mutableStateOf(KarbanAlarmScheduler.hasNotificationPermission(context))
@@ -341,7 +363,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
     }
 
     // 1. App Lock Gate
-    if (isProUnlocked && isAppLocked && settings.appLock.isEnabled && settings.appLock.hasPinConfigured) {
+    if (isProUnlocked && isAppLocked && settings.appLock.isEnabled && settings.appLock.hasActiveCredentialConfigured) {
         AppLockGate(
             appLockSettings = settings.appLock,
             onUnlockSuccess = viewModel::unlockApp,
@@ -349,6 +371,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                 viewModel.setNewAppLockPin(creds)
                 viewModel.audioManager.playSuccess()
             },
+            onResetPatternWithRecovery = { creds ->
+                viewModel.setNewAppLockPattern(creds)
+                viewModel.audioManager.playSuccess()
+            },
+            onUnlockAttemptFailed = viewModel::recordAppLockFailedAttempt,
         )
         return
     }
@@ -379,22 +406,29 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
             existingRecord = session.record,
             initialDate = session.initialDate,
             initialIsLeaveMode = session.isLeaveMode,
+            initialIsManualMode = session.isManualMode,
             settings = settings,
             customHolidays = customHolidays,
+            existingRecords = records,
+            salarySnapshots = salarySnapshots,
+            onUnsavedStateChanged = { hasUnsavedEditorChanges = it },
             onSave = { rec ->
                 viewModel.saveRecord(rec)
                 viewModel.audioManager.playSuccess()
+                hasUnsavedEditorChanges = false
                 editorSession = null
                 viewModel.showSnackbar("رکورد با موفقیت ذخیره شد.")
             },
             onDelete = { id ->
                 viewModel.deleteRecord(id)
                 viewModel.audioManager.playWarning()
+                hasUnsavedEditorChanges = false
                 editorSession = null
                 viewModel.showSnackbar("رکورد حذف شد.")
             },
             onBack = {
                 viewModel.audioManager.playClick()
+                hasUnsavedEditorChanges = false
                 editorSession = null
             },
         )
@@ -558,6 +592,28 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
         }
     }
 
+    if (showExitConfirmDialog) {
+        val exitMessage = if (hasUnsavedEditorChanges) {
+            "تغییراتی در فرم ویرایش ذخیره نشده است. آیا مطمئن هستید که می‌خواهید از کاربان خارج شوید؟"
+        } else {
+            "آیا می‌خواهید از برنامه کاربان خارج شوید؟ تمامی اطلاعات ذخیره شده ایمن هستند."
+        }
+        Box(modifier = Modifier.testTag("exit_confirm_dialog")) {
+            ConfirmActionDialog(
+                title = "خروج از برنامه",
+                message = exitMessage,
+                confirmText = "خروج",
+                dismissText = "ماندن",
+                isDestructive = false,
+                onConfirm = {
+                    showExitConfirmDialog = false
+                    context.findHostActivity()?.finish()
+                },
+                onDismiss = { showExitConfirmDialog = false },
+            )
+        }
+    }
+
     val isIdleForRatingPrompt = shouldShowRatingPrompt &&
         currentTab == KarbanTab.DASHBOARD &&
         secondaryRoute == SecondaryRoute.NONE &&
@@ -565,6 +621,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
         pendingRestorePayload == null &&
         pendingImportPreview == null &&
         !showUpdateDetailsDialog &&
+        !showExitConfirmDialog &&
         !isAppLocked &&
         !showSplashIntro
 
@@ -584,17 +641,35 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
 
     val canUseBiometric = remember(context) { BiometricLockHelper.canUseBiometric(context) }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (appearance.useGlassBackdrop) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                colors.backdropGradientStart,
+                                colors.backdropGradientMid,
+                                colors.backdropGradientEnd,
+                            ),
+                        ),
+                    )
+                } else {
+                    Modifier.background(colors.background)
+                },
+            ),
+    ) {
         val useNavRail = maxWidth >= 600.dp
 
         Scaffold(
-            containerColor = colors.background,
+            containerColor = if (appearance.useGlassBackdrop) Color.Transparent else colors.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = colors.surface,
+                        containerColor = karbanCardColor(colors, appearance),
                         titleContentColor = colors.onSurface,
                     ),
                     title = {
@@ -753,6 +828,19 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                 tint = colors.onSurface,
                             )
                         }
+                        IconButton(
+                            onClick = {
+                                viewModel.audioManager.playClick()
+                                showExitConfirmDialog = true
+                            },
+                            modifier = Modifier.testTag("topbar_exit_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = "خروج از برنامه",
+                                tint = colors.error,
+                            )
+                        }
                     },
                 )
             },
@@ -760,7 +848,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                 if (!useNavRail) {
                     Column {
                         HorizontalDivider(color = colors.outlineVariant)
-                        NavigationBar(containerColor = colors.surface) {
+                        NavigationBar(containerColor = karbanCardColor(colors, appearance)) {
                             KarbanTab.entries.forEach { tab ->
                                 val selected = currentTab == tab
                                 NavigationBarItem(
@@ -835,7 +923,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
             ) {
                 if (useNavRail) {
                     NavigationRail(
-                        containerColor = colors.surface,
+                        containerColor = karbanCardColor(colors, appearance),
                         modifier = Modifier.fillMaxHeight(),
                     ) {
                         Spacer(modifier = Modifier.size(12.dp))
@@ -879,13 +967,14 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .background(colors.background),
+                        .background(if (appearance.useGlassBackdrop) Color.Transparent else colors.background),
                 ) {
                     when (currentTab) {
                         KarbanTab.DASHBOARD -> DashboardScreen(
                             uiState = dashboardUiState,
                             proStatus = proAccessStatus,
                             collapsedCards = collapsedCards,
+                            salarySnapshots = salarySnapshots,
                             availableUpdate = availableUpdate,
                             onUpdateBazaarClick = {
                                 viewModel.audioManager.playClick()
@@ -905,11 +994,15 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             },
                             onQuickAddAttendance = { date ->
                                 viewModel.audioManager.playClick()
-                                editorSession = EditorSession(null, date, false)
+                                editorSession = EditorSession(null, date, isLeaveMode = false, isManualMode = false)
+                            },
+                            onQuickAddManualEntry = { date ->
+                                viewModel.audioManager.playClick()
+                                editorSession = EditorSession(null, date, isLeaveMode = false, isManualMode = true)
                             },
                             onQuickAddLeave = { date ->
                                 viewModel.audioManager.playClick()
-                                editorSession = EditorSession(null, date, true)
+                                editorSession = EditorSession(null, date, isLeaveMode = true, isManualMode = false)
                             },
                             onEditRecord = { record ->
                                 viewModel.audioManager.playClick()
@@ -917,6 +1010,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                     record = record,
                                     initialDate = record.date,
                                     isLeaveMode = record.recordType != RecordType.WORK,
+                                    isManualMode = record.isManualEntry,
                                 )
                             },
                             onDeleteRecord = { id ->
@@ -941,15 +1035,25 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                 viewModel.audioManager.playClick()
                                 currentTab = KarbanTab.REPORTS
                             },
+                            onOpenSalarySettings = {
+                                viewModel.audioManager.playClick()
+                                currentTab = KarbanTab.SETTINGS
+                                selectedSettingsCategory = SettingsCategory.WORK_SCHEDULE
+                            },
                             onOpenProUpgrade = {
                                 viewModel.audioManager.playClick()
                                 secondaryRoute = SecondaryRoute.PRO_UPGRADE
+                            },
+                            onExitAppRequest = {
+                                viewModel.audioManager.playClick()
+                                showExitConfirmDialog = true
                             },
                         )
 
                         KarbanTab.CALENDAR -> CalendarScreen(
                             uiState = calendarUiState,
                             collapsedCards = collapsedCards,
+                            salarySnapshots = salarySnapshots,
                             onToggleCardCollapsed = { cardId ->
                                 viewModel.audioManager.playClick()
                                 viewModel.toggleCardCollapsed(cardId)
@@ -976,11 +1080,15 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             },
                             onAddAttendanceForDate = { date ->
                                 viewModel.audioManager.playClick()
-                                editorSession = EditorSession(null, date, false)
+                                editorSession = EditorSession(null, date, isLeaveMode = false, isManualMode = false)
+                            },
+                            onAddManualForDate = { date ->
+                                viewModel.audioManager.playClick()
+                                editorSession = EditorSession(null, date, isLeaveMode = false, isManualMode = true)
                             },
                             onAddLeaveForDate = { date ->
                                 viewModel.audioManager.playClick()
-                                editorSession = EditorSession(null, date, true)
+                                editorSession = EditorSession(null, date, isLeaveMode = true, isManualMode = false)
                             },
                             onEditRecord = { record ->
                                 viewModel.audioManager.playClick()
@@ -988,6 +1096,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                     record = record,
                                     initialDate = record.date,
                                     isLeaveMode = record.recordType != RecordType.WORK,
+                                    isManualMode = record.isManualEntry,
                                 )
                             },
                             onDeleteRecord = { id ->
@@ -1001,6 +1110,8 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             uiState = reportsUiState,
                             isProUnlocked = isProUnlocked,
                             collapsedCards = collapsedCards,
+                            allRecords = records,
+                            salarySnapshots = salarySnapshots,
                             onToggleCardCollapsed = { cardId ->
                                 viewModel.audioManager.playClick()
                                 viewModel.toggleCardCollapsed(cardId)
@@ -1053,6 +1164,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                     importFileLauncher.launch(arrayOf("*/*"))
                                 }
                             },
+                            onOpenSalarySettings = {
+                                viewModel.audioManager.playClick()
+                                currentTab = KarbanTab.SETTINGS
+                                selectedSettingsCategory = SettingsCategory.WORK_SCHEDULE
+                            },
                             onOpenProUpgrade = {
                                 viewModel.audioManager.playClick()
                                 secondaryRoute = SecondaryRoute.PRO_UPGRADE
@@ -1063,6 +1179,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                     record = record,
                                     initialDate = record.date,
                                     isLeaveMode = record.recordType != RecordType.WORK,
+                                    isManualMode = record.isManualEntry,
                                 )
                             },
                             onDeleteRecord = { id ->
@@ -1082,6 +1199,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                 selectedSettingsCategory = cat
                             },
                             customAlarms = customAlarms,
+                            salarySnapshots = salarySnapshots,
                             canUseBiometric = canUseBiometric,
                             isAmbientPlaying = isAmbientPlaying,
                             isCheckingUpdate = isCheckingUpdate,
@@ -1094,6 +1212,14 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             onSelectAppTheme = { opt ->
                                 viewModel.audioManager.playClick()
                                 viewModel.setAppThemeOption(opt)
+                            },
+                            onSelectFontOption = { opt ->
+                                viewModel.audioManager.playClick()
+                                viewModel.setFontOption(opt)
+                            },
+                            onSelectFontScale = { scale ->
+                                viewModel.audioManager.playClick()
+                                viewModel.setFontScale(scale)
                             },
                             onSelectCornerStyle = { style ->
                                 viewModel.audioManager.playClick()
@@ -1142,9 +1268,27 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                 viewModel.setNewAppLockPin(creds)
                                 viewModel.audioManager.playSuccess()
                             },
+                            onSetNewPattern = { creds ->
+                                viewModel.setNewAppLockPattern(creds)
+                                viewModel.audioManager.playSuccess()
+                            },
+                            onSelectLockMethod = { method ->
+                                viewModel.audioManager.playClick()
+                                viewModel.setAppLockMethod(method)
+                            },
                             onToggleLockEnabled = viewModel::setAppLockEnabled,
                             onToggleBiometric = viewModel::setAppLockBiometric,
                             onUpdateLockTimeout = viewModel::setAppLockTimeout,
+                            onUnlockAttemptFailed = viewModel::recordAppLockFailedAttempt,
+                            onResetLockAttempts = viewModel::resetAppLockFailedAttempts,
+                            onUpdateSalarySettings = { newSalary, effectiveDate, note ->
+                                viewModel.updateSalarySettings(newSalary, effectiveDate, note)
+                                viewModel.audioManager.playSuccess()
+                            },
+                            onDeleteSalarySnapshot = { id ->
+                                viewModel.deleteSalarySnapshot(id)
+                                viewModel.audioManager.playWarning()
+                            },
                             onSetDebugProOverride = { enabled ->
                                 viewModel.audioManager.playClick()
                                 viewModel.setDebugProOverride(enabled)

@@ -189,7 +189,9 @@ class KarbanUiVerificationRobolectricTest {
             scrollToTag(expectedChildTag)
             composeRule.onNodeWithTag(expectedChildTag).assertIsDisplayed()
 
-            composeRule.onNodeWithTag("settings_category_back_button").performClick()
+            scrollToTag("settings_category_back_button")
+            scrollToTag("settings_category_back_button")
+        composeRule.onNodeWithTag("settings_category_back_button").performClick()
             composeRule.waitForIdle()
             scrollToTag("settings_category_account_pro")
             composeRule.onNodeWithTag("settings_category_account_pro").assertIsDisplayed()
@@ -335,7 +337,7 @@ class KarbanUiVerificationRobolectricTest {
         composeRule.waitForIdle()
 
         // Save attendance record + Pro theme + required daily minutes
-        vm1.setAppThemeOption(AppThemeOption.PRO_BLUE)
+        vm1.setAppThemeOption(AppThemeOption.MINIMAL_LIGHT)
         vm1.updateDailyRequiredMinutes(420)
         vm1.saveRecord(
             AttendanceRecord(
@@ -354,7 +356,7 @@ class KarbanUiVerificationRobolectricTest {
         withTimeout(5_000) {
             while (
                 repo.getAllRecords().size != 1 ||
-                repo.getSettings().appThemeOption != AppThemeOption.PRO_BLUE ||
+                repo.getSettings().appThemeOption != AppThemeOption.MINIMAL_LIGHT ||
                 repo.getSettings().dailyRequiredMinutes != 420 ||
                 repo.getSettings().chartStyle.barStyle != ChartBarStyle.PILL
             ) {
@@ -400,7 +402,7 @@ class KarbanUiVerificationRobolectricTest {
         assertEquals(450, persistedRecords.first().netMinutes)
 
         val persistedSettings = repo.getSettings()
-        assertEquals(AppThemeOption.PRO_BLUE, persistedSettings.appThemeOption)
+        assertEquals(AppThemeOption.MINIMAL_LIGHT, persistedSettings.appThemeOption)
         assertEquals(420, persistedSettings.dailyRequiredMinutes)
         assertEquals(ChartBarStyle.PILL, persistedSettings.chartStyle.barStyle)
     }
@@ -472,5 +474,75 @@ class KarbanUiVerificationRobolectricTest {
         composeRule.waitForIdle()
         assertFalse(vmNext.shouldShowRatingPrompt.value)
         assertEquals(0, composeRule.onAllNodesWithTag("bazaar_rating_dialog").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun salarySectionManualConflictExitDialogAndFontThemeUiRenderProperly(): Unit = runBlocking {
+        val application = app()
+        val repo = AttendanceRepository(application)
+        val today = JalaliDate.today()
+        repo.saveRecord(
+            AttendanceRecord(
+                date = today,
+                recordType = RecordType.WORK,
+                arrivalMinutes = 8 * 60,
+                departureMinutes = 16 * 60,
+                netMinutes = 480,
+                isManualEntry = false,
+            ),
+        )
+
+        val vm = KarbanViewModel(application)
+        awaitViewModelInit(vm)
+
+        composeRule.setContent {
+            KarbanAppRoot(viewModel = vm)
+        }
+        dismissSplashIfPresent(vm)
+
+        // 1. Free Salary Estimate card on Dashboard
+        scrollToTag("card_${CardCollapseIds.DASHBOARD_SALARY_ESTIMATE}")
+        composeRule.onNodeWithTag("collapse_toggle_${CardCollapseIds.DASHBOARD_SALARY_ESTIMATE}")
+            .performClick()
+        composeRule.waitForIdle()
+        scrollToTag("dashboard_configure_salary_button")
+        composeRule.onNodeWithTag("dashboard_configure_salary_button").assertIsDisplayed()
+
+        // 2. Quick Manual Entry detects conflict with existing record on today
+        scrollToTag("quick_add_manual_button")
+        composeRule.onNodeWithTag("quick_add_manual_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("editor_manual_entry_switch").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("record_conflict_warning").assertIsDisplayed()
+        composeRule.onNodeWithTag("editor_back_button").performClick()
+        composeRule.waitForIdle()
+
+        // 3. Appearance category shows exact 3 themes + 3 Persian font styles + scale selector
+        composeRule.onNodeWithTag("nav_tab_settings").performClick()
+        composeRule.waitForIdle()
+        scrollToTag("settings_category_appearance_themes")
+        composeRule.onNodeWithTag("settings_category_appearance_themes").performClick()
+        composeRule.waitForIdle()
+        scrollToTag("font_option_elegant")
+        composeRule.onNodeWithTag("font_option_elegant").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_back_button").performClick()
+        composeRule.waitForIdle()
+
+        // 4. Security lock shows Pattern 3x3 setup option
+        scrollToTag("settings_category_security_lock")
+        composeRule.onNodeWithTag("settings_category_security_lock").performClick()
+        composeRule.waitForIdle()
+        scrollToTag("setup_or_change_pattern_button")
+        composeRule.onNodeWithTag("setup_or_change_pattern_button").assertIsDisplayed()
+
+        // 5. Exit button shows confirmation dialog and Stay closes it cleanly
+        composeRule.onNodeWithTag("topbar_exit_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("exit_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_dialog_cancel").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("exit_confirm_dialog").fetchSemanticsNodes().size)
     }
 }

@@ -20,7 +20,157 @@ data class CalculationResult(
     val shortageMinutes: Int = 0,
 )
 
+data class BreakIntervalResult(
+    val isValid: Boolean,
+    val breakMinutes: Int = 0,
+    val errorMessage: String? = null,
+)
+
+enum class RecordConflictType {
+    TIME_OVERLAP,
+    DUPLICATE_SAME_DAY,
+}
+
+data class RecordConflict(
+    val type: RecordConflictType,
+    val conflictingRecord: AttendanceRecord,
+    val messageFa: String,
+)
+
 object WorkCalculator {
+    fun isIncompleteWorkRecord(record: AttendanceRecord): Boolean {
+        if (record.recordType != RecordType.WORK) return false
+        return if (record.isManualOverride) {
+            record.netMinutes < 0
+        } else {
+            record.arrivalMinutes == null || record.departureMinutes == null
+        }
+    }
+
+    fun calculateBreakMinutesFromInterval(
+        breakStartMinutes: Int,
+        breakEndMinutes: Int,
+        arrivalMinutes: Int,
+        departureMinutes: Int,
+        isOvernight: Boolean,
+    ): BreakIntervalResult {
+        if (breakStartMinutes !in 0..1439 || breakEndMinutes !in 0..1439) {
+            return BreakIntervalResult(false, errorMessage = "ساعت شروع یا پایان استراحت معتبر نیست.")
+        }
+        if (arrivalMinutes !in 0..1439 || departureMinutes !in 0..1439) {
+            return BreakIntervalResult(false, errorMessage = "ابتدا ساعت ورود و خروج معتبر را وارد کنید.")
+        }
+
+        val shiftStart = arrivalMinutes
+        val shiftEnd = if (isOvernight) {
+            if (departureMinutes == arrivalMinutes) {
+                return BreakIntervalResult(false, errorMessage = "در شیفت شبانه ساعت ورود و خروج نمی‌تواند یکسان باشد.")
+            }
+            1440 + departureMinutes
+        } else {
+            if (departureMinutes <= arrivalMinutes) {
+                return BreakIntervalResult(false, errorMessage = "ساعت خروج باید بعد از ورود باشد.")
+            }
+            departureMinutes
+        }
+
+        var bStart = breakStartMinutes
+        var bEnd = breakEndMinutes
+        if (isOvernight && bStart < shiftStart) {
+            bStart += 1440
+        }
+        if (bEnd <= bStart) {
+            bEnd += 1440
+        }
+
+        val duration = bEnd - bStart
+        if (duration <= 0) {
+            return BreakIntervalResult(false, errorMessage = "پایان استراحت باید بعد از شروع استراحت باشد.")
+        }
+        if (bStart < shiftStart || bEnd > shiftEnd) {
+            return BreakIntervalResult(
+                isValid = false,
+                errorMessage = "بازه استراحت باید داخل بازه حضور (${PersianFormatters.formatTimeOfDay(arrivalMinutes)} تا ${PersianFormatters.formatMinutesAsClock(departureMinutes)}) باشد.",
+            )
+        }
+        if (duration >= (shiftEnd - shiftStart)) {
+            return BreakIntervalResult(false, errorMessage = "مدت استراحت نمی‌تواند برابر یا بیشتر از کل زمان حضور باشد.")
+        }
+
+        return BreakIntervalResult(isValid = true, breakMinutes = duration)
+    }
+
+    fun detectRecordConflicts(
+        candidate: AttendanceRecord,
+        existingRecords: List<AttendanceRecord>,
+    ): List<RecordConflict> {
+        val candidateWindow = workEpochMinuteWindow(candidate)
+        val conflicts = mutableListOf<RecordConflict>()
+
+        for (existing in existingRecords) {
+            if (candidate.id > 0L && existing.id == candidate.id) continue
+
+            val existingWindow = workEpochMinuteWindow(existing)
+            val hasTimeOverlap = if (candidateWindow != null && existingWindow != null) {
+                candidateWindow.first < existingWindow.second && existingWindow.first < candidateWindow.second
+            } else {
+                false
+            }
+
+            if (hasTimeOverlap) {
+                val rangeText = if (existing.arrivalMinutes != null && existing.departureMinutes != null) {
+                    "${PersianFormatters.formatMinutesAsClock(existing.arrivalMinutes)} تا ${PersianFormatters.formatMinutesAsClock(existing.departureMinutes)}"
+                } else {
+                    existing.recordType.titleFa
+                }
+                conflicts += RecordConflict(
+                    type = RecordConflictType.TIME_OVERLAP,
+                    conflictingRecord = existing,
+                    messageFa = "تداخل زمانی با رکورد ${existing.date.format()} ($rangeText) وجود دارد.",
+                )
+                continue
+            }
+
+            if (existing.date.key == candidate.date.key) {
+                val duplicateReason = when {
+                    existing.recordType == candidate.recordType && candidate.recordType != RecordType.WORK ->
+                        "برای تاریخ ${candidate.date.formatNumeric()} قبلاً یک مورد «${existing.recordType.titleFa}» ثبت شده است."
+                    existing.recordType == candidate.recordType && candidate.recordType == RecordType.WORK ->
+                        "برای تاریخ ${candidate.date.formatNumeric()} قبلاً یک رکورد کاری ثبت شده است (ثبت تکراری احتمالی)."
+                    existing.recordType.isLeaveType && existing.recordType != RecordType.HOURLY_LEAVE && candidate.recordType == RecordType.WORK ->
+                        "در تاریخ ${candidate.date.formatNumeric()} رکورد «${existing.recordType.titleFa}» ثبت شده و ممکن است با حضور کاری تداخل مفهومی داشته باشد."
+                    existing.recordType == RecordType.WORK && candidate.recordType.isLeaveType && candidate.recordType != RecordType.HOURLY_LEAVE ->
+                        "در تاریخ ${candidate.date.formatNumeric()} حضور کاری ثبت شده و هم‌زمان مرخصی روزانه وجود دارد."
+                    existing.recordType.countsAsAbsenceDay && candidate.recordType == RecordType.WORK ->
+                        "در تاریخ ${candidate.date.formatNumeric()} غیبت ثبت شده و افزودن حضور کاری تکراری/متعارض است."
+                    else -> null
+                }
+                if (duplicateReason != null) {
+                    conflicts += RecordConflict(
+                        type = RecordConflictType.DUPLICATE_SAME_DAY,
+                        conflictingRecord = existing,
+                        messageFa = duplicateReason,
+                    )
+                }
+            }
+        }
+        return conflicts
+    }
+
+    private fun workEpochMinuteWindow(record: AttendanceRecord): Pair<Long, Long>? {
+        if (record.recordType != RecordType.WORK) return null
+        val startMin = record.arrivalMinutes ?: return null
+        val endMin = record.departureMinutes ?: return null
+        val dayStartEpoch = record.date.toJulianDayNumber().toLong() * 1440L
+        val absStart = dayStartEpoch + startMin
+        val absEnd = if (record.isOvernight || endMin < startMin) {
+            dayStartEpoch + 1440L + endMin
+        } else {
+            dayStartEpoch + endMin
+        }
+        return if (absEnd > absStart) absStart to absEnd else null
+    }
+
     fun calculateWorkMetrics(
         date: JalaliDate,
         arrivalMinutes: Int?,

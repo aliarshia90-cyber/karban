@@ -3,7 +3,13 @@ package com.example.domain.model
 import com.example.BuildConfig
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 val APP_VERSION_NAME: String = BuildConfig.VERSION_NAME
 val APP_VERSION_CODE: Int = BuildConfig.VERSION_CODE
@@ -16,31 +22,91 @@ enum class ThemeMode(val labelFa: String) {
 }
 
 @Serializable
+enum class AppFontOption(
+    val titleFa: String,
+    val subtitleFa: String,
+    val samplePreviewFa: String,
+) {
+    THEME_DEFAULT(
+        titleFa = "پیش‌فرض پوسته",
+        subtitleFa = "تنظیم خودکار فونت پیشنهادی متناسب با پوسته انتخاب‌شده",
+        samplePreviewFa = "کاربان ۱۴۰۰/۰۹/۱۶ • حضور ۰۸:۳۰ تا ۱۷:۰۰ • Karban",
+    ),
+    MODERN(
+        titleFa = "مدرن (وزیرمتن)",
+        subtitleFa = "هندسی، خوانا و استاندارد برای نمایشگرهای امروزی و اعداد فارسی",
+        samplePreviewFa = "کاربان • گزارش کارکرد ۲۲۰ ساعت و برآورد حقوق ۱٬۴۰۰/۰۹",
+    ),
+    ELEGANT(
+        titleFa = "شیک و مجلسی (مرکزی)",
+        subtitleFa = "ظریف و خوش‌تراش با الهام از تایپوگرافی مدرن فارسی",
+        samplePreviewFa = "کاربان • توازن کار، زمان و آرامش در تقویم جلالی",
+    ),
+    FORMAL(
+        titleFa = "رسمی و اداری (نسخ نوتو)",
+        subtitleFa = "ساختار کلاسیک و اداری، مناسب گزارش‌های رسمی و مالی",
+        samplePreviewFa = "کاربان • صورت وضعیت رسمی کارکرد، اضافه‌کاری و حقوق ماهانه",
+    ),
+}
+
+@Serializable
+enum class AppFontScaleOption(
+    val titleFa: String,
+    val scaleFactor: Float,
+) {
+    SMALL("کوچک", 0.90f),
+    NORMAL("متعادل", 1.00f),
+    LARGE("بزرگ", 1.12f),
+    EXTRA_LARGE("خیلی بزرگ", 1.24f),
+}
+
+object AppThemeOptionSerializer : KSerializer<AppThemeOption> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("AppThemeOption", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: AppThemeOption) {
+        encoder.encodeString(value.name)
+    }
+
+    override fun deserialize(decoder: Decoder): AppThemeOption {
+        return AppThemeOption.fromSerializedName(decoder.decodeString())
+    }
+}
+
+@Serializable(with = AppThemeOptionSerializer::class)
 enum class AppThemeOption(
     val titleFa: String,
     val descriptionFa: String,
     val requiresPro: Boolean,
+    val recommendedFont: AppFontOption,
 ) {
     CLASSIC_NAVY_TURQUOISE(
-        titleFa = "کاربان کلاسیک (سرمه‌ای و فیروزه‌ای)",
-        descriptionFa = "پوسته پیش‌فرض نسخه رایگان با پشتیبانی از حالت روشن، تیره و سیستم",
+        titleFa = "کلاسیک کاربان (سرمه‌ای و فیروزه‌ای)",
+        descriptionFa = "پوسته اصلی کاربان با طیف سرمه‌ای و فیروزه‌ای، عمق متعادل و پشتیبانی کامل از حالت روشن و تیره",
         requiresPro = false,
+        recommendedFont = AppFontOption.MODERN,
     ),
-    PRO_BLUE(
-        titleFa = "آبی حرفه‌ای",
-        descriptionFa = "طراحی روشن، شفاف و اداری با طیف آبی مدرن و کنتراست بالا",
+    MINIMAL_LIGHT(
+        titleFa = "مینیمال روشن (Minimal Light)",
+        descriptionFa = "طراحی سفید و اداری با خطوط ظریف، فضای باز، دکمه‌های تمیز و خوانایی بالا",
         requiresPro = true,
+        recommendedFont = AppFontOption.FORMAL,
     ),
-    PRO_MODERN_DARK(
-        titleFa = "تیره مدرن",
-        descriptionFa = "پس‌زمینه تیره چشم‌نواز با کارت‌های برجسته و نمودارهای درخشان",
+    MODERN_GLASS(
+        titleFa = "شیشه‌ای مدرن (Modern Glass)",
+        descriptionFa = "سطوح نیمه‌شفاف چندلایه با گرادیانت ملایم، حاشیه‌های درخشان و طراحی مدرن",
         requiresPro = true,
-    ),
-    PRO_ELEGANT_PURPLE(
-        titleFa = "بنفش شیک",
-        descriptionFa = "پالت بنفش و یاسی مدرن با هماهنگی کامل کارت‌ها، دکمه‌ها و نمودارها",
-        requiresPro = true,
-    ),
+        recommendedFont = AppFontOption.ELEGANT,
+    );
+
+    companion object {
+        fun fromSerializedName(raw: String?): AppThemeOption = when (raw?.trim()) {
+            "CLASSIC_NAVY_TURQUOISE" -> CLASSIC_NAVY_TURQUOISE
+            "MINIMAL_LIGHT", "PRO_BLUE" -> MINIMAL_LIGHT
+            "MODERN_GLASS", "PRO_MODERN_DARK", "PRO_ELEGANT_PURPLE" -> MODERN_GLASS
+            else -> CLASSIC_NAVY_TURQUOISE
+        }
+    }
 }
 
 @Serializable
@@ -61,11 +127,15 @@ enum class ProFeature(
 ) {
     THREE_PRO_THEMES(
         "سه پوسته کامل حرفه‌ای",
-        "پوسته‌های آبی حرفه‌ای، تیره مدرن و بنفش شیک",
+        "کلاسیک کاربان، مینیمال روشن و شیشه‌ای مدرن با تغییر کامل ظاهر کل برنامه",
+    ),
+    FONT_CUSTOMIZATION(
+        "سه‌گانه فونت فارسی و اندازه متن",
+        "انتخاب فونت مدرن، شیک یا رسمی همراه با پیش‌نمایش و تنظیم اندازه متن",
     ),
     APPEARANCE_CUSTOMIZATION(
         "شخصی‌سازی پیشرفته ظاهر",
-        "تغییر انحنای کارت‌ها و فشردگی نمایش عناصر",
+        "تغییر انحنای کارت‌ها، فشردگی نمایش و هماهنگی خودکار فونت با پوسته",
     ),
     CUSTOM_STORAGE_MUSIC(
         "انتخاب موسیقی از حافظه دستگاه",
@@ -77,15 +147,15 @@ enum class ProFeature(
     ),
     PRO_DASHBOARD(
         "داشبورد حرفه‌ای",
-        "نمای تحلیلی جامع همراه با شاخص‌های عملکرد",
+        "نمای تحلیلی جامع همراه با شاخص‌های عملکرد و مقایسه دوره‌ای",
     ),
     DAILY_WEEKLY_MONTHLY_STATS(
-        "آمار روزانه، هفتگی و ماهانه",
-        "نمودارها و تحلیل روند کارکرد، اضافه‌کاری و تاخیر",
+        "نمودارهای پیشرفته و مقایسه بازه‌ها",
+        "نمودار دایره‌ای، حلقه‌ای، میله‌ای افقی، چندسری و بازه دلخواه جلالی",
     ),
     ADVANCED_REPORTS(
         "گزارش‌های پیشرفته حضور و غیاب",
-        "تحلیل تاخیر ورود، کسری کار و سوابق کامل",
+        "تحلیل تاخیر ورود، کسری کار، درآمد برآوردی و مقایسه بین بازه‌ها",
     ),
     PDF_EXPORT(
         "خروجی PDF فارسی",
@@ -101,11 +171,11 @@ enum class ProFeature(
     ),
     FULL_BACKUP_RESTORE(
         "پشتیبان‌گیری و بازیابی کامل",
-        "انتقال امن تمام رکوردها، تعطیلات و تنظیمات",
+        "انتقال امن تمام رکوردها، تاریخچه حقوق، تعطیلات و تنظیمات",
     ),
     APP_LOCK_PIN(
-        "قفل برنامه با پین اختصاصی",
-        "محافظت از اطلاعات شخصی با کد پین و قفل خودکار",
+        "قفل برنامه (پین و الگوی ۳×۳)",
+        "محافظت از اطلاعات با کد پین یا الگوی لمسی، کد بازیابی و محدودیت تلاش ناموفق",
     ),
     APP_LOCK_BIOMETRIC(
         "ورود با اثر انگشت / بیومتریک",
@@ -151,13 +221,16 @@ object CardCollapseIds {
     const val DASHBOARD_PRO_ANALYTICS = "dashboard_pro_analytics"
     const val DASHBOARD_PRAYER_TIMES = "dashboard_prayer_times"
     const val DASHBOARD_MONTHLY_KPIS = "dashboard_monthly_kpis"
+    const val DASHBOARD_SALARY_ESTIMATE = "dashboard_salary_estimate"
     const val DASHBOARD_RECENT_RECORDS = "dashboard_recent_records"
 
     const val CALENDAR_GRID = "calendar_grid"
     const val CALENDAR_SELECTED_DAY = "calendar_selected_day"
 
     const val REPORTS_ACTIONS = "reports_actions"
+    const val REPORTS_SALARY_ESTIMATE = "reports_salary_estimate"
     const val REPORTS_ANALYTICS = "reports_analytics"
+    const val REPORTS_COMPARISON = "reports_comparison"
     const val REPORTS_AGGREGATE = "reports_aggregate"
     const val REPORTS_RECORDS = "reports_records"
 
@@ -169,16 +242,25 @@ object CardCollapseIds {
         DASHBOARD_PRO_ANALYTICS,
         DASHBOARD_PRAYER_TIMES,
         DASHBOARD_MONTHLY_KPIS,
+        DASHBOARD_SALARY_ESTIMATE,
         DASHBOARD_RECENT_RECORDS,
         CALENDAR_GRID,
         CALENDAR_SELECTED_DAY,
         REPORTS_ACTIONS,
+        REPORTS_SALARY_ESTIMATE,
         REPORTS_ANALYTICS,
+        REPORTS_COMPARISON,
         REPORTS_AGGREGATE,
         REPORTS_RECORDS,
         PRAYER_ADHAN_SETTINGS,
         PRAYER_CITY_SELECTION,
         PRAYER_CALCULATION_METHOD,
+    )
+
+    val ADDED_IN_V3: Set<String> = setOf(
+        DASHBOARD_SALARY_ESTIMATE,
+        REPORTS_SALARY_ESTIMATE,
+        REPORTS_COMPARISON,
     )
 }
 
@@ -246,17 +328,40 @@ data class CustomAlarm(
 )
 
 @Serializable
+enum class LockMethod(val titleFa: String) {
+    PIN("کد پین عددی"),
+    PATTERN("الگوی لمسی ۳×۳"),
+}
+
+@Serializable
 data class AppLockSettings(
     val isEnabled: Boolean = false,
+    val lockMethod: LockMethod = LockMethod.PIN,
     val pinHash: String = "",
     val pinSalt: String = "",
+    val patternHash: String = "",
+    val patternSalt: String = "",
     val recoveryHash: String = "",
     val recoverySalt: String = "",
     val biometricEnabled: Boolean = false,
     val lockTimeoutSeconds: Int = 0,
+    val failedAttempts: Int = 0,
+    val lockoutUntilMillis: Long = 0L,
 ) {
     val hasPinConfigured: Boolean
         get() = pinHash.isNotBlank() && pinSalt.isNotBlank()
+
+    val hasPatternConfigured: Boolean
+        get() = patternHash.isNotBlank() && patternSalt.isNotBlank()
+
+    val hasActiveCredentialConfigured: Boolean
+        get() = when (lockMethod) {
+            LockMethod.PIN -> hasPinConfigured
+            LockMethod.PATTERN -> hasPatternConfigured
+        }
+
+    val hasAnyCredentialConfigured: Boolean
+        get() = hasPinConfigured || hasPatternConfigured
 }
 
 @Serializable
@@ -460,6 +565,17 @@ data class PrayerSettings(
 }
 
 @Serializable
+data class SalarySettings(
+    val monthlyBaseSalary: Long = 0L,
+    val standardMonthlyHours: Int = 220,
+    val overtimeMultiplier: Double = 1.4,
+    val currencyLabel: String = "تومان",
+) {
+    val isConfigured: Boolean
+        get() = monthlyBaseSalary > 0L && standardMonthlyHours > 0 && overtimeMultiplier >= 1.0
+}
+
+@Serializable
 data class WorkSettings(
     val dailyRequiredMinutes: Int = 480,
     val expectedStartMinutes: Int = 8 * 60,
@@ -483,6 +599,8 @@ data class WorkSettings(
     val isDemoModeEnabled: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val appThemeOption: AppThemeOption = AppThemeOption.CLASSIC_NAVY_TURQUOISE,
+    val fontOption: AppFontOption = AppFontOption.THEME_DEFAULT,
+    val fontScale: AppFontScaleOption = AppFontScaleOption.NORMAL,
     val cornerStyle: AppearanceCornerStyle = AppearanceCornerStyle.ROUNDED,
     val compactCards: Boolean = false,
     val hasSeenIntro: Boolean = false,
@@ -492,6 +610,7 @@ data class WorkSettings(
     val appLock: AppLockSettings = AppLockSettings(),
     val updateState: UpdateSettings = UpdateSettings(),
     val chartStyle: ChartStyleSettings = ChartStyleSettings(),
+    val salary: SalarySettings = SalarySettings(),
 ) {
     fun requiredMinutesForDay(
         date: JalaliDate,
@@ -528,10 +647,57 @@ data class AttendanceRecord(
     val overtimeMinutes: Int = 0,
     val shortageMinutes: Int = 0,
     val isManualOverride: Boolean = false,
+    val isManualEntry: Boolean = false,
+    val breakStartMinutes: Int? = null,
+    val breakEndMinutes: Int? = null,
     val notes: String = "",
     val isDemoData: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class SalarySnapshot(
+    val id: Long = 0L,
+    val effectiveFromDateKey: String,
+    val effectiveEpochDay: Int,
+    val monthlyBaseSalary: Long,
+    val standardMonthlyHours: Int = 220,
+    val overtimeMultiplier: Double = 1.4,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+) {
+    val isConfigured: Boolean
+        get() = monthlyBaseSalary > 0L && standardMonthlyHours > 0 && overtimeMultiplier >= 1.0
+}
+
+data class DailyEarningsItem(
+    val date: JalaliDate,
+    val normalMinutes: Int,
+    val overtimeMinutes: Int,
+    val regularHourlyRate: Double,
+    val overtimeHourlyRate: Double,
+    val normalEarnings: Long,
+    val overtimeEarnings: Long,
+    val totalEarnings: Long,
+    val hasSalaryConfigured: Boolean,
+    val hasManualRecord: Boolean = false,
+    val hasIncompleteRecord: Boolean = false,
+)
+
+data class PeriodEarningsSummary(
+    val label: String,
+    val normalMinutes: Int,
+    val overtimeMinutes: Int,
+    val normalEarnings: Long,
+    val overtimeEarnings: Long,
+    val totalEarnings: Long,
+    val averageRegularHourlyRate: Double,
+    val averageOvertimeHourlyRate: Double,
+    val hasSalaryConfigured: Boolean,
+    val activeRecordsCount: Int,
+    val manualRecordsCount: Int,
+    val incompleteRecordsCount: Int = 0,
 )
 
 @Serializable

@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.domain.calculation.SalaryCalculator
 import com.example.domain.jalali.IranianHolidaysCatalog
 import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.JALALI_WEEKDAY_SHORT_NAMES
@@ -59,9 +60,11 @@ import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.RecordType
+import com.example.domain.model.SalarySnapshot
 import com.example.ui.components.AttendanceRecordCard
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.MiniMetricChip
 import com.example.ui.components.getRecordAccentColor
 import com.example.ui.state.CalendarUiState
 import com.example.ui.theme.LocalKarbanAppearance
@@ -74,6 +77,7 @@ import kotlin.math.ceil
 fun CalendarScreen(
     uiState: CalendarUiState,
     collapsedCards: Set<String>,
+    salarySnapshots: List<SalarySnapshot> = emptyList(),
     onToggleCardCollapsed: (String) -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
@@ -81,6 +85,7 @@ fun CalendarScreen(
     onSelectDate: (JalaliDate) -> Unit,
     onToggleCustomHoliday: (JalaliDate) -> Unit,
     onAddAttendanceForDate: (JalaliDate) -> Unit,
+    onAddManualForDate: (JalaliDate) -> Unit = { onAddAttendanceForDate(it) },
     onAddLeaveForDate: (JalaliDate) -> Unit,
     onEditRecord: (AttendanceRecord) -> Unit,
     onDeleteRecord: (Long) -> Unit,
@@ -106,6 +111,25 @@ fun CalendarScreen(
     }
 
     val selectedDayRecords = recordsByDate[uiState.selectedDate.key].orEmpty()
+    val selectedDayWorkNet = selectedDayRecords
+        .filter { it.recordType == RecordType.WORK }
+        .sumOf { maxOf(0, it.netMinutes) }
+    val selectedDayOvertime = selectedDayRecords
+        .filter { it.recordType == RecordType.WORK }
+        .sumOf { maxOf(0, it.overtimeMinutes) }
+    val selectedDayShortage = selectedDayRecords
+        .filter { it.recordType == RecordType.WORK }
+        .sumOf { maxOf(0, it.shortageMinutes) }
+    val selectedDayManualCount = selectedDayRecords.count { it.isManualEntry }
+    val selectedDayEarnings = remember(uiState.selectedDate, selectedDayRecords, salarySnapshots, uiState.settings.salary) {
+        SalaryCalculator.calculateDayEarnings(
+            date = uiState.selectedDate,
+            dayRecords = selectedDayRecords,
+            snapshots = salarySnapshots,
+            fallbackSettings = uiState.settings.salary,
+        )
+    }
+
     val selectedCustomHoliday = uiState.customHolidays[uiState.selectedDate.key]
     val selectedHolidayStatus = remember(uiState.selectedDate, selectedCustomHoliday) {
         IranianHolidaysCatalog.evaluateDay(uiState.selectedDate, selectedCustomHoliday?.title)
@@ -231,6 +255,7 @@ fun CalendarScreen(
                                     } else {
                                         val date = JalaliDate(uiState.year, uiState.month, dayNum)
                                         val dayRecords = recordsByDate[date.key].orEmpty()
+                                        val hasManual = dayRecords.any { it.isManualEntry }
                                         val holidayStatus = monthHolidaysMap[dayNum]
                                             ?: IranianHolidaysCatalog.evaluateDay(date, null)
                                         val isConfiguredNonWorking = uiState.settings.isNonWorkingDay(
@@ -268,17 +293,18 @@ fun CalendarScreen(
                                             else -> colors.onSurface
                                         }
 
+                                        val cellCorner = maxOf(8.dp, appearance.buttonCorner - 2.dp)
                                         val borderMod = when {
                                             isToday && !isSelected -> Modifier.border(
                                                 1.5.dp,
                                                 colors.secondary,
-                                                RoundedCornerShape(12.dp),
+                                                RoundedCornerShape(cellCorner),
                                             )
                                             (holidayStatus.isOfficialHoliday || holidayStatus.isCustomHoliday) && !isSelected ->
                                                 Modifier.border(
                                                     1.dp,
                                                     SemanticColors.Holiday.copy(alpha = 0.4f),
-                                                    RoundedCornerShape(12.dp),
+                                                    RoundedCornerShape(cellCorner),
                                                 )
                                             else -> Modifier
                                         }
@@ -291,7 +317,7 @@ fun CalendarScreen(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .aspectRatio(0.95f)
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(cellCorner))
                                                 .background(bgColor)
                                                 .then(borderMod)
                                                 .clickable { onSelectDate(date) }
@@ -323,7 +349,17 @@ fun CalendarScreen(
                                                             ),
                                                     )
                                                 }
-                                                if (holidayStatus.occasions.isNotEmpty() && distinctTypes.size < 2) {
+                                                if (hasManual) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(5.dp)
+                                                            .clip(RoundedCornerShape(1.dp))
+                                                            .background(
+                                                                if (isSelected) Color.White else colors.secondary
+                                                            ),
+                                                    )
+                                                }
+                                                if (holidayStatus.occasions.isNotEmpty() && distinctTypes.size < 2 && !hasManual) {
                                                     Box(
                                                         modifier = Modifier
                                                             .size(5.dp)
@@ -354,6 +390,7 @@ fun CalendarScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         CalendarLegendItem("حضور", SemanticColors.Work)
+                        CalendarLegendItem("ثبت دستی", colors.secondary)
                         CalendarLegendItem("مرخصی", SemanticColors.Leave)
                         CalendarLegendItem("غیبت", SemanticColors.Absence)
                         CalendarLegendItem("ماموریت", SemanticColors.Mission)
@@ -420,6 +457,55 @@ fun CalendarScreen(
                         }
                     }
 
+                    if (selectedDayRecords.isNotEmpty()) {
+                        Surface(
+                            color = colors.surfaceVariant.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    MiniMetricChip(
+                                        label = "کارکرد: ${PersianFormatters.formatDurationCompact(selectedDayWorkNet)}",
+                                        color = SemanticColors.Work,
+                                    )
+                                    if (selectedDayOvertime > 0) {
+                                        MiniMetricChip(
+                                            label = "اضافه: ${PersianFormatters.formatDurationCompact(selectedDayOvertime)}",
+                                            color = SemanticColors.Overtime,
+                                        )
+                                    }
+                                    if (selectedDayShortage > 0) {
+                                        MiniMetricChip(
+                                            label = "کسری: ${PersianFormatters.formatDurationCompact(selectedDayShortage)}",
+                                            color = SemanticColors.Shortage,
+                                        )
+                                    }
+                                    if (selectedDayManualCount > 0) {
+                                        MiniMetricChip(
+                                            label = "ثبت دستی: ${PersianFormatters.toPersianDigits(selectedDayManualCount)}",
+                                            color = colors.secondary,
+                                        )
+                                    }
+                                }
+                                if (selectedDayEarnings.hasSalaryConfigured && selectedDayEarnings.totalEarnings > 0L) {
+                                    Text(
+                                        text = "برآورد درآمد این روز (تخمینی): ${SalaryCalculator.formatCurrencyFa(selectedDayEarnings.totalEarnings, uiState.settings.salary.currencyLabel)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (selectedHolidayStatus.occasions.isNotEmpty()) {
                         Column(
                             modifier = Modifier
@@ -475,9 +561,10 @@ fun CalendarScreen(
                         }
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
                             onClick = { onAddAttendanceForDate(uiState.selectedDate) },
@@ -497,15 +584,34 @@ fun CalendarScreen(
                         }
 
                         OutlinedButton(
+                            onClick = { onAddManualForDate(uiState.selectedDate) },
+                            shape = RoundedCornerShape(appearance.buttonCorner),
+                            border = BorderStroke(1.dp, colors.secondary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("calendar_add_manual_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.EditNote,
+                                contentDescription = null,
+                                tint = colors.secondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("ثبت دستی", color = colors.secondary, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        OutlinedButton(
                             onClick = { onAddLeaveForDate(uiState.selectedDate) },
                             shape = RoundedCornerShape(appearance.buttonCorner),
                             border = BorderStroke(1.dp, colors.outline),
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
+                                .fillMaxWidth()
+                                .height(46.dp)
                                 .testTag("calendar_add_leave_button"),
                         ) {
-                            Text("مرخصی / غیبت", color = colors.primary, fontWeight = FontWeight.SemiBold)
+                            Text("مرخصی / غیبت / ماموریت", color = colors.primary, fontWeight = FontWeight.SemiBold)
                         }
                     }
 

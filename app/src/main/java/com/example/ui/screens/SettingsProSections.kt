@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -26,10 +27,14 @@ import androidx.compose.material.icons.filled.AlarmOn
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
@@ -50,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,29 +76,48 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.billing.BillingStore
 import com.example.domain.jalali.JALALI_WEEKDAY_SHORT_NAMES
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.APP_VERSION_CODE
 import com.example.domain.model.APP_VERSION_NAME
 import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.AppFontOption
+import com.example.domain.model.AppFontScaleOption
 import com.example.domain.model.AppLockSettings
 import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.CustomAlarm
+import com.example.domain.model.LockMethod
 import com.example.domain.model.ProAccessSource
 import com.example.domain.model.ProAccessStatus
+import com.example.domain.model.ProFeature
 import com.example.security.AppLockManager
+import com.example.security.GeneratedPatternCredentials
 import com.example.security.GeneratedPinCredentials
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.KarbanThemedCardSurface
+import com.example.ui.components.PatternLockGrid
 import com.example.ui.components.PersianTimePickerDialog
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProFeatureLockedCard
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
+import com.example.ui.theme.fontFamilyForOption
+import com.example.ui.theme.resolveEffectiveFontOption
 import com.example.update.UpdateChecker
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+private enum class PendingSecurityAction {
+    DISABLE_LOCK,
+    CHANGE_PIN,
+    CHANGE_PATTERN,
+    SWITCH_TO_PIN,
+    SWITCH_TO_PATTERN,
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -109,10 +134,7 @@ fun ProThemeAndAppearanceSection(
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
 
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -140,20 +162,24 @@ fun ProThemeAndAppearanceSection(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppThemeOption.entries.forEach { option ->
                     val locked = option.requiresPro && !isProUnlocked
-                    val selected = selectedThemeOption == option && (!option.requiresPro || isProUnlocked)
+                    val selected = if (isProUnlocked) {
+                        selectedThemeOption == option
+                    } else {
+                        option == AppThemeOption.CLASSIC_NAVY_TURQUOISE
+                    }
                     val (swatchPrimary, swatchAccent) = when (option) {
                         AppThemeOption.CLASSIC_NAVY_TURQUOISE -> Color(0xFF0F2744) to Color(0xFF14B8A6)
-                        AppThemeOption.PRO_BLUE -> Color(0xFF155EEF) to Color(0xFF0EA5E9)
-                        AppThemeOption.PRO_MODERN_DARK -> Color(0xFF111827) to Color(0xFF22D3EE)
-                        AppThemeOption.PRO_ELEGANT_PURPLE -> Color(0xFF6D28D9) to Color(0xFFDB2777)
+                        AppThemeOption.MINIMAL_LIGHT -> Color(0xFF1E293B) to Color(0xFF0F766E)
+                        AppThemeOption.MODERN_GLASS -> Color(0xFF0284C7) to Color(0xFF7C3AED)
                     }
 
                     Surface(
                         color = if (selected) colors.primaryContainer else colors.surfaceVariant,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(maxOf(10.dp, appearance.cardCorner - 4.dp)),
+                        border = if (selected) BorderStroke(1.dp, colors.primary) else null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(maxOf(10.dp, appearance.cardCorner - 4.dp)))
                             .clickable { if (locked) onOpenProUpgrade() else onSelectAppTheme(option) }
                             .testTag("app_theme_${option.name.lowercase()}"),
                     ) {
@@ -213,6 +239,11 @@ fun ProThemeAndAppearanceSection(
                                     text = option.descriptionFa,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "فونت پیشنهادی: ${option.recommendedFont.titleFa}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.secondary,
                                 )
                             }
                         }
@@ -321,10 +352,249 @@ fun ProThemeAndAppearanceSection(
 
             if (!isProUnlocked) {
                 Text(
-                    text = "برای فعال‌سازی پوسته‌های اختصاصی، تغییر انحنای کارت‌ها و حالت فشرده به نسخه حرفه‌ای ارتقا دهید.",
+                    text = "برای فعال‌سازی ۳ پوسته اختصاصی، تغییر انحنای کارت‌ها و حالت فشرده به نسخه حرفه‌ای ارتقا دهید.",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = colors.proGold,
+                    modifier = Modifier.clickable(onClick = onOpenProUpgrade),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FontCustomizationProSection(
+    selectedThemeOption: AppThemeOption,
+    selectedFontOption: AppFontOption,
+    selectedFontScale: AppFontScaleOption,
+    isProUnlocked: Boolean,
+    onSelectFontOption: (AppFontOption) -> Unit,
+    onSelectFontScale: (AppFontScaleOption) -> Unit,
+    onOpenProUpgrade: () -> Unit,
+) {
+    val colors = LocalKarbanColors.current
+    val appearance = LocalKarbanAppearance.current
+    val activeTheme = if (isProUnlocked) selectedThemeOption else AppThemeOption.CLASSIC_NAVY_TURQUOISE
+    val effectiveFont = if (isProUnlocked) {
+        resolveEffectiveFontOption(selectedFontOption, activeTheme)
+    } else {
+        AppFontOption.MODERN
+    }
+    val effectiveScale = if (isProUnlocked) selectedFontScale else AppFontScaleOption.NORMAL
+
+    KarbanThemedCardSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("font_customization_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(appearance.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.TextFields,
+                    contentDescription = null,
+                    tint = colors.secondary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "شخصی‌سازی فونت و اندازه متن",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                ProBadgeChip(label = if (isProUnlocked) "فعال" else "Pro")
+            }
+
+            // Live Preview Box with the active font & size
+            Surface(
+                color = colors.secondaryContainer.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, colors.secondary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("font_live_preview_box"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "پیش‌نمایش زنده فونت و اندازه (${effectiveFont.titleFa} • ${effectiveScale.titleFa})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.secondary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "کاربان ۱۴۰۴/۰۳/۱۵ • حضور ۰۸:۳۰ تا ۱۷:۰۰ • Karban Pro 14:30",
+                        fontFamily = fontFamilyForOption(effectiveFont),
+                        fontSize = (15f * effectiveScale.scaleFactor).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "گزارش ماهانه کارکرد ۲۲۰ ساعت و برآورد حقوق: ۱۸٬۵۰۰٬۰۰۰ تومان",
+                        fontFamily = fontFamilyForOption(effectiveFont),
+                        fontSize = (13f * effectiveScale.scaleFactor).sp,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppFontOption.entries.forEach { option ->
+                    val optionFont = if (option == AppFontOption.THEME_DEFAULT) {
+                        activeTheme.recommendedFont
+                    } else {
+                        option
+                    }
+                    val selected = if (isProUnlocked) {
+                        selectedFontOption == option
+                    } else {
+                        option == AppFontOption.THEME_DEFAULT
+                    }
+                    Surface(
+                        color = if (selected) colors.primaryContainer else colors.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        border = if (selected) BorderStroke(1.dp, colors.primary) else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (isProUnlocked) onSelectFontOption(option) else onOpenProUpgrade()
+                            }
+                            .testTag("font_option_${option.name.lowercase()}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    if (isProUnlocked) onSelectFontOption(option) else onOpenProUpgrade()
+                                },
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = option.titleFa,
+                                        fontFamily = fontFamilyForOption(optionFont),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                                    )
+                                    if (!isProUnlocked && option != AppFontOption.THEME_DEFAULT) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = "نیازمند نسخه حرفه‌ای",
+                                            tint = colors.proGold,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = option.subtitleFa,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = option.samplePreviewFa,
+                                    fontFamily = fontFamilyForOption(optionFont),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.secondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colors.outlineVariant)
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FormatSize,
+                    contentDescription = null,
+                    tint = colors.secondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "اندازه متن برنامه",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppFontScaleOption.entries.forEach { scaleOpt ->
+                    val selected = if (isProUnlocked) {
+                        selectedFontScale == scaleOpt
+                    } else {
+                        scaleOpt == AppFontScaleOption.NORMAL
+                    }
+                    Surface(
+                        color = if (selected) colors.primaryContainer else colors.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        border = if (selected) BorderStroke(1.dp, colors.primary) else null,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                if (isProUnlocked) onSelectFontScale(scaleOpt) else onOpenProUpgrade()
+                            }
+                            .testTag("font_scale_${scaleOpt.name.lowercase()}"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            if (!isProUnlocked && scaleOpt != AppFontScaleOption.NORMAL) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = colors.proGold,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Text(
+                                text = scaleOpt.titleFa,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!isProUnlocked) {
+                Text(
+                    text = "فونت‌های سه‌گانه فارسی (مدرن، شیک و رسمی) و تنظیم اندازه متن در نسخه حرفه‌ای فعال می‌شوند.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.proGold,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.clickable(onClick = onOpenProUpgrade),
                 )
             }
@@ -387,10 +657,7 @@ fun CustomAlarmsProSection(
         )
     }
 
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -719,36 +986,99 @@ fun AppLockProSection(
     isProUnlocked: Boolean,
     canUseBiometric: Boolean,
     onSetNewPin: (GeneratedPinCredentials) -> Unit,
+    onSetNewPattern: (GeneratedPatternCredentials) -> Unit,
+    onSelectLockMethod: (LockMethod) -> Unit,
     onToggleLockEnabled: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onUpdateLockTimeout: (Int) -> Unit,
+    onUnlockAttemptFailed: () -> Unit,
+    onResetAttempts: () -> Unit,
     onOpenProUpgrade: () -> Unit,
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
     var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showPatternSetupDialog by remember { mutableStateOf(false) }
+    var pendingSecurityAction by remember { mutableStateOf<PendingSecurityAction?>(null) }
     var generatedRecoveryToShow by remember { mutableStateOf<String?>(null) }
 
     if (!isProUnlocked) {
         ProFeatureLockedCard(
-            title = "قفل برنامه با پین و اثر انگشت",
-            description = "محافظت از سوابق کاری با کد پین امن، کد بازیابی یک‌بارمصرف و بیومتریک",
+            title = "قفل برنامه با پین و الگوی ۳×۳",
+            description = "محافظت از سوابق کاری با کد پین امن، الگوی لمسی ۳×۳، کد بازیابی یک‌بارمصرف و بیومتریک",
             onUpgradeClick = onOpenProUpgrade,
         )
         return
     }
 
-    val configured = appLock.hasPinConfigured
+    val pinConfigured = appLock.hasPinConfigured
+    val patternConfigured = appLock.hasPatternConfigured
+    val activeConfigured = appLock.hasActiveCredentialConfigured
+    val anyConfigured = appLock.hasAnyCredentialConfigured
+    val requiresAuthBeforeModify = appLock.isEnabled && activeConfigured
+
+    fun performOrAuthenticate(action: PendingSecurityAction) {
+        if (!requiresAuthBeforeModify) {
+            when (action) {
+                PendingSecurityAction.DISABLE_LOCK -> onToggleLockEnabled(false)
+                PendingSecurityAction.CHANGE_PIN -> showPinSetupDialog = true
+                PendingSecurityAction.CHANGE_PATTERN -> showPatternSetupDialog = true
+                PendingSecurityAction.SWITCH_TO_PIN -> {
+                    if (pinConfigured) onSelectLockMethod(LockMethod.PIN) else showPinSetupDialog = true
+                }
+                PendingSecurityAction.SWITCH_TO_PATTERN -> {
+                    if (patternConfigured) onSelectLockMethod(LockMethod.PATTERN) else showPatternSetupDialog = true
+                }
+            }
+        } else {
+            pendingSecurityAction = action
+        }
+    }
+
+    pendingSecurityAction?.let { action ->
+        VerifyCurrentLockDialog(
+            appLock = appLock,
+            onVerified = {
+                onResetAttempts()
+                pendingSecurityAction = null
+                when (action) {
+                    PendingSecurityAction.DISABLE_LOCK -> onToggleLockEnabled(false)
+                    PendingSecurityAction.CHANGE_PIN -> showPinSetupDialog = true
+                    PendingSecurityAction.CHANGE_PATTERN -> showPatternSetupDialog = true
+                    PendingSecurityAction.SWITCH_TO_PIN -> {
+                        if (pinConfigured) onSelectLockMethod(LockMethod.PIN) else showPinSetupDialog = true
+                    }
+                    PendingSecurityAction.SWITCH_TO_PATTERN -> {
+                        if (patternConfigured) onSelectLockMethod(LockMethod.PATTERN) else showPatternSetupDialog = true
+                    }
+                }
+            },
+            onAttemptFailed = onUnlockAttemptFailed,
+            onDismiss = { pendingSecurityAction = null },
+        )
+    }
 
     if (showPinSetupDialog) {
         SetupPinDialog(
-            isChangeMode = configured,
+            isChangeMode = pinConfigured,
             onPinCreated = { creds ->
                 showPinSetupDialog = false
                 onSetNewPin(creds)
                 generatedRecoveryToShow = creds.recoveryCodePlain
             },
             onDismiss = { showPinSetupDialog = false },
+        )
+    }
+
+    if (showPatternSetupDialog) {
+        SetupPatternDialog(
+            isChangeMode = patternConfigured,
+            onPatternCreated = { creds ->
+                showPatternSetupDialog = false
+                onSetNewPattern(creds)
+                generatedRecoveryToShow = creds.recoveryCodePlain
+            },
+            onDismiss = { showPatternSetupDialog = false },
         )
     }
 
@@ -762,7 +1092,7 @@ fun AppLockProSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "قفل برنامه با موفقیت تنظیم شد. در صورت فراموشی پین، فقط با این کد یک‌بارمصرف می‌توانید پین خود را بازیابی کنید. لطفاً آن را در جای امن نگهداری کنید:",
+                        text = "قفل برنامه با موفقیت تنظیم شد. در صورت فراموشی رمز یا الگو، فقط با این کد یک‌بارمصرف می‌توانید دسترسی را بازیابی کنید. لطفاً آن را در جای امن نگهداری کنید:",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -796,10 +1126,7 @@ fun AppLockProSection(
         )
     }
 
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -826,18 +1153,125 @@ fun AppLockProSection(
             }
 
             SettingsSwitchRow(
-                title = "فعال‌سازی قفل برنامه با پین",
-                subtitle = if (configured) "پین امنیتی تنظیم شده است" else "ابتدا یک کد پین ۴ تا ۸ رقمی بسازید",
-                checked = appLock.isEnabled && configured,
+                title = "فعال‌سازی قفل برنامه",
+                subtitle = when {
+                    !anyConfigured -> "ابتدا یک کد پین یا الگوی ۳×۳ بسازید"
+                    appLock.isEnabled -> "روش فعال: ${appLock.lockMethod.titleFa}"
+                    else -> "برای غیرفعال کردن قفل، تایید رمز فعلی انجام می‌شود"
+                },
+                checked = appLock.isEnabled && activeConfigured,
                 testTag = "switch_app_lock_enabled",
                 onCheckedChange = { enabled ->
-                    if (enabled && !configured) showPinSetupDialog = true
-                    else onToggleLockEnabled(enabled)
+                    if (enabled) {
+                        if (activeConfigured) {
+                            onToggleLockEnabled(true)
+                        } else if (appLock.lockMethod == LockMethod.PATTERN) {
+                            showPatternSetupDialog = true
+                        } else {
+                            showPinSetupDialog = true
+                        }
+                    } else {
+                        performOrAuthenticate(PendingSecurityAction.DISABLE_LOCK)
+                    }
                 },
             )
 
+            HorizontalDivider(color = colors.outlineVariant)
+
+            Text(
+                text = "انتخاب روش قفل",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val pinSelected = appLock.lockMethod == LockMethod.PIN
+                Surface(
+                    color = if (pinSelected) colors.primaryContainer else colors.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = if (pinSelected) BorderStroke(1.5.dp, colors.primary) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (!pinSelected) performOrAuthenticate(PendingSecurityAction.SWITCH_TO_PIN)
+                        }
+                        .testTag("lock_method_pin"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Password,
+                            contentDescription = null,
+                            tint = if (pinSelected) colors.primary else colors.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "کد پین",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (pinSelected) colors.onPrimaryContainer else colors.onSurface,
+                            )
+                            Text(
+                                text = if (pinConfigured) "تنظیم‌شده" else "تنظیم‌نشده",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                val patternSelected = appLock.lockMethod == LockMethod.PATTERN
+                Surface(
+                    color = if (patternSelected) colors.primaryContainer else colors.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = if (patternSelected) BorderStroke(1.5.dp, colors.primary) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (!patternSelected) performOrAuthenticate(PendingSecurityAction.SWITCH_TO_PATTERN)
+                        }
+                        .testTag("lock_method_pattern"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Gesture,
+                            contentDescription = null,
+                            tint = if (patternSelected) colors.primary else colors.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "الگوی ۳×۳",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (patternSelected) colors.onPrimaryContainer else colors.onSurface,
+                            )
+                            Text(
+                                text = if (patternConfigured) "تنظیم‌شده" else "تنظیم‌نشده",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
             OutlinedButton(
-                onClick = { showPinSetupDialog = true },
+                onClick = { performOrAuthenticate(PendingSecurityAction.CHANGE_PIN) },
                 shape = RoundedCornerShape(appearance.buttonCorner),
                 border = BorderStroke(1.dp, colors.outline),
                 modifier = Modifier
@@ -846,13 +1280,36 @@ fun AppLockProSection(
                     .testTag("setup_or_change_pin_button"),
             ) {
                 Text(
-                    text = if (configured) "تغییر کد پین و دریافت کد بازیابی جدید" else "ساخت کد پین جدید",
+                    text = if (pinConfigured) "تغییر کد پین و دریافت کد بازیابی جدید" else "ساخت کد پین جدید",
                     color = colors.primary,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
 
-            if (configured) {
+            OutlinedButton(
+                onClick = { performOrAuthenticate(PendingSecurityAction.CHANGE_PATTERN) },
+                shape = RoundedCornerShape(appearance.buttonCorner),
+                border = BorderStroke(1.dp, colors.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("setup_or_change_pattern_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Gesture,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (patternConfigured) "تغییر الگوی ۳×۳ و دریافت کد بازیابی جدید" else "ساخت الگوی ۳×۳ جدید",
+                    color = colors.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            if (anyConfigured) {
                 HorizontalDivider(color = colors.outlineVariant)
 
                 Row(
@@ -935,6 +1392,244 @@ fun AppLockProSection(
             }
         }
     }
+}
+
+@Composable
+private fun VerifyCurrentLockDialog(
+    appLock: AppLockSettings,
+    onVerified: () -> Unit,
+    onAttemptFailed: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalKarbanColors.current
+    val appearance = LocalKarbanAppearance.current
+    val scope = rememberCoroutineScope()
+    var pinInput by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var patternError by remember { mutableStateOf(false) }
+    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    val lockout = AppLockManager.evaluateLockout(appLock, nowMillis)
+    LaunchedEffect(appLock.lockoutUntilMillis, lockout.isLockedOut) {
+        if (lockout.isLockedOut) {
+            while (System.currentTimeMillis() < appLock.lockoutUntilMillis) {
+                nowMillis = System.currentTimeMillis()
+                delay(500)
+            }
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        titleContentColor = colors.onSurface,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("تایید هویت قفل فعلی", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = if (appLock.lockMethod == LockMethod.PATTERN) {
+                        "برای تغییر یا غیرفعال کردن قفل، ابتدا الگوی فعلی خود را رسم کنید."
+                    } else {
+                        "برای تغییر یا غیرفعال کردن قفل، ابتدا کد پین فعلی خود را وارد کنید."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+
+                if (lockout.isLockedOut) {
+                    Text(
+                        text = "به دلیل تلاش‌های ناموفق متعدد، ${PersianFormatters.toPersianDigits(lockout.remainingSeconds.toInt())} ثانیه صبر کنید.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.error,
+                        modifier = Modifier.testTag("verify_lock_cooldown_text"),
+                    )
+                }
+
+                if (appLock.lockMethod == LockMethod.PATTERN) {
+                    PatternLockGrid(
+                        enabled = !lockout.isLockedOut,
+                        isError = patternError,
+                        testTagPrefix = "verify_current_pattern_grid",
+                        onPatternComplete = { nodes: List<Int> ->
+                            if (!AppLockManager.isValidPatternNodes(nodes)) {
+                                patternError = true
+                                errorMsg = "الگو باید حداقل ۴ نقطه داشته باشد."
+                                return@PatternLockGrid
+                            }
+                            scope.launch {
+                                val ok = AppLockManager.verifyPattern(nodes, appLock)
+                                if (ok) {
+                                    onVerified()
+                                } else {
+                                    patternError = true
+                                    errorMsg = "الگوی واردشده نادرست است."
+                                    onAttemptFailed()
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = {
+                            pinInput = it.take(8)
+                            errorMsg = null
+                        },
+                        enabled = !lockout.isLockedOut,
+                        label = { Text("کد پین فعلی") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("verify_current_pin_input"),
+                    )
+                }
+
+                errorMsg?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (appLock.lockMethod == LockMethod.PIN) {
+                Button(
+                    enabled = !lockout.isLockedOut,
+                    onClick = {
+                        scope.launch {
+                            val ok = AppLockManager.verifyPin(pinInput, appLock)
+                            if (ok) {
+                                onVerified()
+                            } else {
+                                errorMsg = "کد پین فعلی نادرست است."
+                                onAttemptFailed()
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(appearance.buttonCorner),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                    modifier = Modifier.testTag("verify_current_pin_submit"),
+                ) {
+                    Text("تایید", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف", color = colors.primary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun SetupPatternDialog(
+    isChangeMode: Boolean,
+    onPatternCreated: (GeneratedPatternCredentials) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalKarbanColors.current
+    val scope = rememberCoroutineScope()
+    var firstPattern by remember { mutableStateOf<List<Int>?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var isErrorState by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        titleContentColor = colors.onSurface,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = if (isChangeMode) "تغییر الگوی ۳×۳" else "ساخت الگوی ۳×۳ جدید",
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = if (firstPattern == null) {
+                        "مرحله ۱ از ۲: انگشت خود را روی حداقل ۴ نقطه بکشید تا الگوی جدید ثبت شود."
+                    } else {
+                        "مرحله ۲ از ۲: برای تایید، همان الگو را دوباره رسم کنید."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+
+                PatternLockGrid(
+                    isError = isErrorState,
+                    testTagPrefix = "setup_pattern_grid",
+                    onPatternComplete = { nodes: List<Int> ->
+                        if (firstPattern == null) {
+                            if (!AppLockManager.isValidPatternNodes(nodes)) {
+                                isErrorState = true
+                                errorMsg = "الگو باید حداقل شامل ۴ نقطه متمایز باشد."
+                            } else {
+                                isErrorState = false
+                                errorMsg = null
+                                firstPattern = nodes
+                            }
+                        } else {
+                            if (nodes != firstPattern) {
+                                isErrorState = true
+                                errorMsg = "الگوی دوم با الگوی اول مطابقت ندارد. دوباره بکشید."
+                            } else {
+                                isErrorState = false
+                                errorMsg = null
+                                scope.launch {
+                                    val creds = AppLockManager.createPatternCredentials(nodes)
+                                    onPatternCreated(creds)
+                                }
+                            }
+                        }
+                    },
+                )
+
+                if (firstPattern != null) {
+                    TextButton(
+                        onClick = {
+                            firstPattern = null
+                            errorMsg = null
+                            isErrorState = false
+                        },
+                    ) {
+                        Text("ترسیم مجدد مرحله اول", color = colors.secondary)
+                    }
+                }
+
+                errorMsg?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف", color = colors.primary)
+            }
+        },
+    )
 }
 
 @Composable
@@ -1044,8 +1739,8 @@ fun UpdateAndProStatusSection(
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
-    val isProUnlocked = proStatus.isProAccessible
     val isBazaarStore = BillingStore.fromConfig() == BillingStore.CAFE_BAZAAR
+    val featureCountFa = PersianFormatters.toPersianDigits(ProFeature.entries.size)
     val titleText = when (proStatus.accessSource) {
         ProAccessSource.PLAY_BILLING_PURCHASE,
         ProAccessSource.BAZAAR_BILLING_PURCHASE,
@@ -1056,24 +1751,21 @@ fun UpdateAndProStatusSection(
     }
     val subtitleText = when (proStatus.accessSource) {
         ProAccessSource.PLAY_BILLING_PURCHASE ->
-            "تمامی ۱۴ قابلیت پیشرفته کاربان از جمله پوسته‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید گوگل‌پلی فعال هستند."
+            "تمامی $featureCountFa قابلیت پیشرفته کاربان از جمله پوسته‌ها، فونت‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید گوگل‌پلی فعال هستند."
         ProAccessSource.BAZAAR_BILLING_PURCHASE ->
-            "تمامی ۱۴ قابلیت پیشرفته کاربان از جمله پوسته‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید کافه‌بازار فعال هستند."
+            "تمامی $featureCountFa قابلیت پیشرفته کاربان از جمله پوسته‌ها، فونت‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید کافه‌بازار فعال هستند."
         ProAccessSource.ONE_TIME_PREVIEW ->
             "در حال آزمایش موقت تمام قابلیت‌های حرفه‌ای در اولین اجرا هستید. این پیش‌نمایش موقت است و خرید دائمی محسوب نمی‌شود."
         ProAccessSource.DEBUG_OVERRIDE ->
             "تست تمام امکانات حرفه‌ای از طریق گزینه توسعه‌دهنده (فقط در بیلد Debug) فعال است."
         ProAccessSource.NONE ->
             if (isBazaarStore) {
-                "با پرداخت یک‌باره و دائمی از طریق کافه‌بازار، تمام ۱۴ قابلیت پیشرفته کاربان برای همیشه باز می‌شوند."
+                "با پرداخت یک‌باره و دائمی از طریق کافه‌بازار، تمام $featureCountFa قابلیت پیشرفته کاربان برای همیشه باز می‌شوند."
             } else {
-                "با پرداخت یک‌باره و دائمی از طریق Google Play Billing، تمام ۱۴ قابلیت پیشرفته کاربان برای همیشه باز می‌شوند."
+                "با پرداخت یک‌باره و دائمی از طریق Google Play Billing، تمام $featureCountFa قابلیت پیشرفته کاربان برای همیشه باز می‌شوند."
             }
     }
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(

@@ -15,6 +15,8 @@ import com.example.domain.model.PrayerSettings
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.RatingPromptState
 import com.example.domain.model.RecordType
+import com.example.domain.model.SalarySettings
+import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.WorkSettings
 import com.example.domain.prayer.PrayerTimesCalculator
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +27,7 @@ class AttendanceRepository(context: Context) {
     private val attendanceDao = db.attendanceDao()
     private val holidayDao = db.holidayDao()
     private val alarmDao = db.alarmDao()
+    private val salarySnapshotDao = db.salarySnapshotDao()
     private val prefs = KarbanPreferencesStore(context)
 
     val recordsFlow: Flow<List<AttendanceRecord>> =
@@ -35,6 +38,9 @@ class AttendanceRepository(context: Context) {
 
     val alarmsFlow: Flow<List<CustomAlarm>> =
         alarmDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    val salarySnapshotsFlow: Flow<List<SalarySnapshot>> =
+        salarySnapshotDao.observeAll().map { list -> list.map { it.toDomain() } }
 
     val settingsFlow: Flow<WorkSettings> = prefs.settingsFlow
     val proEntitlementFlow: Flow<ProEntitlement> = prefs.proEntitlementFlow
@@ -168,11 +174,57 @@ class AttendanceRepository(context: Context) {
         return calculated
     }
 
+    suspend fun getSalarySnapshots(): List<SalarySnapshot> =
+        salarySnapshotDao.getAllOnce().map { it.toDomain() }
+
+    suspend fun saveSalarySnapshot(snapshot: SalarySnapshot): SalarySnapshot {
+        val now = System.currentTimeMillis()
+        val existingOnSameDay = salarySnapshotDao.getAllOnce()
+            .firstOrNull { it.effectiveFromDateKey == snapshot.effectiveFromDateKey }
+        val idToUse = when {
+            snapshot.id > 0L -> snapshot.id
+            existingOnSameDay != null -> existingOnSameDay.id
+            else -> 0L
+        }
+        val toSave = snapshot.copy(
+            id = idToUse,
+            createdAt = if (idToUse > 0L && snapshot.createdAt > 0L) snapshot.createdAt else now,
+        )
+        val generatedId = salarySnapshotDao.upsert(toSave.toEntity())
+        return toSave.copy(id = if (idToUse > 0L) idToUse else generatedId)
+    }
+
+    suspend fun deleteSalarySnapshot(id: Long) {
+        salarySnapshotDao.deleteById(id)
+    }
+
+    suspend fun updateSalarySettingsWithSnapshot(
+        newSalary: SalarySettings,
+        effectiveFromDate: JalaliDate = JalaliDate.today(),
+        note: String = "",
+    ): WorkSettings {
+        val updatedSettings = updateSettings { it.copy(salary = newSalary) }
+        if (newSalary.isConfigured) {
+            saveSalarySnapshot(
+                SalarySnapshot(
+                    effectiveFromDateKey = effectiveFromDate.key,
+                    effectiveEpochDay = effectiveFromDate.toJulianDayNumber(),
+                    monthlyBaseSalary = newSalary.monthlyBaseSalary,
+                    standardMonthlyHours = newSalary.standardMonthlyHours.coerceIn(1, 744),
+                    overtimeMultiplier = newSalary.overtimeMultiplier.coerceIn(1.0, 5.0),
+                    note = note.trim(),
+                ),
+            )
+        }
+        return updatedSettings
+    }
+
     suspend fun restoreBackup(
         records: List<AttendanceRecord>,
         holidays: List<CustomHoliday>,
         settings: WorkSettings?,
         customAlarms: List<CustomAlarm> = emptyList(),
+        salarySnapshots: List<SalarySnapshot> = emptyList(),
     ) {
         val now = System.currentTimeMillis()
         val recordEntities = records.map { r ->
@@ -195,12 +247,26 @@ class AttendanceRepository(context: Context) {
             alarmDao.replaceAll(alarmEntities)
         }
 
+        if (salarySnapshots.isNotEmpty()) {
+            val snapshotEntities = salarySnapshots.map { s ->
+                s.copy(
+                    id = 0L,
+                    createdAt = if (s.createdAt > 0L) s.createdAt else now,
+                ).toEntity()
+            }
+            salarySnapshotDao.replaceAll(snapshotEntities)
+        } else {
+            salarySnapshotDao.deleteAll()
+        }
+
         if (settings != null) {
             val current = getSettings()
             saveSettings(
                 settings.copy(
                     themeMode = current.themeMode,
                     appThemeOption = current.appThemeOption,
+                    fontOption = current.fontOption,
+                    fontScale = current.fontScale,
                     cornerStyle = current.cornerStyle,
                     compactCards = current.compactCards,
                     hasSeenIntro = current.hasSeenIntro,
@@ -227,6 +293,7 @@ class AttendanceRepository(context: Context) {
     suspend fun deleteAllUserData() {
         attendanceDao.deleteAll()
         holidayDao.deleteAll()
+        salarySnapshotDao.deleteAll()
         updateSettings { it.copy(isDemoModeEnabled = false) }
     }
 

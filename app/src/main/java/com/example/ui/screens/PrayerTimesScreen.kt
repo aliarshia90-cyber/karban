@@ -76,6 +76,7 @@ import com.example.domain.model.PrayerKey
 import com.example.domain.model.PrayerSettings
 import com.example.domain.prayer.PRESET_PRAYER_CITIES
 import com.example.ui.components.CollapsibleSectionCard
+import com.example.ui.components.karbanCardColor
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
 import com.example.ui.theme.SemanticColors
@@ -122,12 +123,33 @@ fun PrayerTimesScreen(
         )
     }
 
+    val containerBg = if (appearance.useGlassBackdrop) Color.Transparent else colors.background
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (appearance.useGlassBackdrop) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                colors.backdropGradientStart,
+                                colors.backdropGradientMid,
+                                colors.backdropGradientEnd,
+                            ),
+                        ),
+                    )
+                } else {
+                    Modifier.background(colors.background)
+                },
+            ),
+    ) {
     Scaffold(
-        containerColor = colors.background,
+        containerColor = containerBg,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = colors.surface,
+                    containerColor = karbanCardColor(colors, appearance),
                     titleContentColor = colors.onSurface,
                 ),
                 navigationIcon = {
@@ -169,14 +191,13 @@ fun PrayerTimesScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(RoundedCornerShape(appearance.cardCorner))
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(
-                                        SemanticColors.SplashStart,
-                                        SemanticColors.SplashMid,
-                                        SemanticColors.SplashEnd,
-                                        SemanticColors.Work,
+                                        colors.heroGradientStart,
+                                        colors.heroGradientMid,
+                                        colors.heroGradientEnd,
                                     ),
                                 ),
                             )
@@ -621,6 +642,7 @@ fun PrayerTimesScreen(
                 }
             }
         }
+    }
     }
 }
 

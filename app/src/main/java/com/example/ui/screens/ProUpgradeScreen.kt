@@ -57,9 +57,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.billing.BillingStore
 import com.example.billing.BillingUiState
+import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.ProAccessSource
 import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProFeature
+import com.example.ui.components.KarbanThemedCardSurface
+import com.example.ui.components.karbanCardColor
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
 
@@ -92,42 +95,62 @@ fun ProUpgradeScreen(
     val isPurchasedFromBazaar = proStatus.accessSource == ProAccessSource.BAZAAR_BILLING_PURCHASE
     val activeStoreName = if (isBazaarStore) "کافه‌بازار" else "Google Play"
     val purchasedStoreName = if (isPurchasedFromBazaar) "کافه‌بازار" else "Google Play"
+    val containerBg = if (appearance.useGlassBackdrop) Color.Transparent else colors.background
 
-    Scaffold(
-        containerColor = colors.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = colors.surface,
-                    titleContentColor = colors.onSurface,
-                ),
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("pro_upgrade_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "بازگشت",
-                        )
-                    }
-                },
-                title = {
-                    Text(
-                        text = "کاربان حرفه‌ای (Pro)",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (appearance.useGlassBackdrop) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                colors.backdropGradientStart,
+                                colors.backdropGradientMid,
+                                colors.backdropGradientEnd,
+                            ),
+                        ),
                     )
+                } else {
+                    Modifier.background(colors.background)
                 },
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
+            ),
+    ) {
+        Scaffold(
+            containerColor = containerBg,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = karbanCardColor(colors, appearance),
+                        titleContentColor = colors.onSurface,
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("pro_upgrade_back_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "بازگشت",
+                            )
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = "کاربان حرفه‌ای (Pro)",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                )
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter,
+            ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -190,7 +213,7 @@ fun ProUpgradeScreen(
                                     Text(
                                         text = when {
                                             isPurchased ->
-                                                "تمامی ۱۴ قابلیت حرفه‌ای با مجوز $purchasedStoreName به‌صورت دائمی فعال هستند."
+                                                "تمامی ${PersianFormatters.toPersianDigits(ProFeature.entries.size)} قابلیت حرفه‌ای با مجوز $purchasedStoreName به‌صورت دائمی فعال هستند."
                                             isPreview ->
                                                 "این پیش‌نمایش موقت فقط در همین اولین نشست باز است؛ خرید دائمی محسوب نمی‌شود و با بستن برنامه قفل می‌شود."
                                             isDebugOverride ->
@@ -234,10 +257,7 @@ fun ProUpgradeScreen(
 
                 // Billing Actions & Config Status
                 item {
-                    Surface(
-                        color = colors.surface,
-                        shape = RoundedCornerShape(appearance.cardCorner),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
+                    KarbanThemedCardSurface(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -407,10 +427,7 @@ fun ProUpgradeScreen(
                 }
 
                 items(ProFeature.entries, key = { it.name }) { item ->
-                    Surface(
-                        color = colors.surface,
-                        shape = RoundedCornerShape(appearance.cardCorner),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
+                    KarbanThemedCardSurface(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -446,5 +463,6 @@ fun ProUpgradeScreen(
                 }
             }
         }
+    }
     }
 }

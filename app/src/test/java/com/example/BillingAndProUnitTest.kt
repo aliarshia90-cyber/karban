@@ -4,6 +4,11 @@ import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.Purchase
 import com.example.billing.PlayPurchaseEvaluation
 import com.example.billing.PlayPurchaseEvaluator
+import com.example.data.export.BackupAndExportManager
+import com.example.domain.jalali.JalaliDate
+import com.example.domain.model.AppFontOption
+import com.example.domain.model.AppThemeOption
+import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.BazaarRatingPolicy
 import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.ChartBarStyle
@@ -14,6 +19,9 @@ import com.example.domain.model.ProAccessSource
 import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.RatingPromptState
+import com.example.domain.model.RecordType
+import com.example.domain.model.SalarySettings
+import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.WorkSettings
 import com.example.domain.pro.ProEntitlementVerifier
 import com.example.update.RemoteUpdateInfo
@@ -402,5 +410,73 @@ class BillingAndProUnitTest {
         assertTrue(CardCollapseIds.PRAYER_ADHAN_SETTINGS in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
         assertTrue(CardCollapseIds.PRAYER_CITY_SELECTION in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
         assertTrue(CardCollapseIds.PRAYER_CALCULATION_METHOD in CardCollapseIds.ALL_DEFAULT_COLLAPSED)
+    }
+
+    @Test
+    fun exactThreeThemesAndLegacyMigrationPlusThreeFontStylesWorkSafely() {
+        assertEquals(3, AppThemeOption.entries.size)
+        assertFalse(AppThemeOption.CLASSIC_NAVY_TURQUOISE.requiresPro)
+        assertTrue(AppThemeOption.MINIMAL_LIGHT.requiresPro)
+        assertTrue(AppThemeOption.MODERN_GLASS.requiresPro)
+
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val legacySettingsJson = """{"appThemeOption":"PRO_BLUE","dailyRequiredMinutes":450}"""
+        val decoded = json.decodeFromString(WorkSettings.serializer(), legacySettingsJson)
+        assertEquals(AppThemeOption.MINIMAL_LIGHT, decoded.appThemeOption)
+        assertEquals(AppThemeOption.MODERN_GLASS, AppThemeOption.fromSerializedName("PRO_MODERN_DARK"))
+        assertEquals(AppThemeOption.MODERN_GLASS, AppThemeOption.fromSerializedName("PRO_ELEGANT_PURPLE"))
+
+        assertEquals(4, AppFontOption.entries.size) // THEME_DEFAULT + 3 styles (MODERN, ELEGANT, FORMAL)
+        assertEquals(AppFontOption.FORMAL, AppThemeOption.MINIMAL_LIGHT.recommendedFont)
+        assertEquals(AppFontOption.ELEGANT, AppThemeOption.MODERN_GLASS.recommendedFont)
+    }
+
+    @Test
+    fun backupExportAndRestorePreservesSalarySnapshotsAndManualEntryFields() {
+        val d = JalaliDate(1404, 4, 15)
+        val snap = SalarySnapshot(
+            id = 1L,
+            effectiveFromDateKey = d.key,
+            effectiveEpochDay = d.toJulianDayNumber(),
+            monthlyBaseSalary = 30_000_000L,
+            standardMonthlyHours = 220,
+            overtimeMultiplier = 1.4,
+            note = "توافق جدید",
+        )
+        val rec = AttendanceRecord(
+            id = 1L,
+            date = d,
+            recordType = RecordType.WORK,
+            arrivalMinutes = 8 * 60,
+            departureMinutes = 17 * 60,
+            breakMinutes = 30,
+            netMinutes = 510,
+            overtimeMinutes = 30,
+            isManualEntry = true,
+            breakStartMinutes = 12 * 60 + 30,
+            breakEndMinutes = 13 * 60,
+            notes = "دستی کامل",
+        )
+        val settings = WorkSettings(
+            appThemeOption = AppThemeOption.MODERN_GLASS,
+            fontOption = AppFontOption.ELEGANT,
+            salary = SalarySettings(30_000_000L, 220, 1.4),
+        )
+        val raw = BackupAndExportManager.exportToJson(
+            records = listOf(rec),
+            holidays = emptyList(),
+            settings = settings,
+            customAlarms = emptyList(),
+            salarySnapshots = listOf(snap),
+        )
+        val parsed = BackupAndExportManager.parseFromJson(raw)
+        assertEquals(1, parsed.records.size)
+        assertTrue(parsed.records.first().isManualEntry)
+        assertEquals(12 * 60 + 30, parsed.records.first().breakStartMinutes)
+        assertEquals(13 * 60, parsed.records.first().breakEndMinutes)
+        assertEquals(1, parsed.salarySnapshots.size)
+        assertEquals(30_000_000L, parsed.salarySnapshots.first().monthlyBaseSalary)
+        assertEquals(AppThemeOption.MODERN_GLASS, parsed.settings?.appThemeOption)
+        assertEquals(AppFontOption.ELEGANT, parsed.settings?.fontOption)
     }
 }

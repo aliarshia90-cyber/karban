@@ -67,19 +67,26 @@ import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.APP_VERSION_NAME
 import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.AppFontOption
+import com.example.domain.model.AppFontScaleOption
 import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AudioSettings
 import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.CustomAlarm
+import com.example.domain.model.LockMethod
 import com.example.domain.model.OvertimeRule
 import com.example.domain.model.ProAccessSource
 import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ReminderSettings
+import com.example.domain.model.SalarySettings
+import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
+import com.example.security.GeneratedPatternCredentials
 import com.example.security.GeneratedPinCredentials
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.KarbanThemedCardSurface
 import com.example.ui.components.OneTimeProPreviewBanner
 import com.example.ui.components.PersianTimePickerDialog
 import com.example.ui.components.ProBadgeChip
@@ -96,6 +103,7 @@ fun SettingsScreen(
     selectedCategory: SettingsCategory?,
     onSelectCategory: (SettingsCategory?) -> Unit,
     customAlarms: List<CustomAlarm>,
+    salarySnapshots: List<SalarySnapshot> = emptyList(),
     canUseBiometric: Boolean,
     isAmbientPlaying: Boolean,
     isCheckingUpdate: Boolean,
@@ -103,6 +111,8 @@ fun SettingsScreen(
     onRequestNotificationPermission: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectAppTheme: (AppThemeOption) -> Unit,
+    onSelectFontOption: (AppFontOption) -> Unit = {},
+    onSelectFontScale: (AppFontScaleOption) -> Unit = {},
     onSelectCornerStyle: (AppearanceCornerStyle) -> Unit,
     onToggleCompactCards: (Boolean) -> Unit,
     onUpdateChartStyle: ((ChartStyleSettings) -> ChartStyleSettings) -> Unit,
@@ -117,9 +127,15 @@ fun SettingsScreen(
     onDeleteCustomAlarm: (Long) -> Unit,
     onPreviewSound: (AlertSoundOption, Float) -> Unit,
     onSetNewPin: (GeneratedPinCredentials) -> Unit,
+    onSetNewPattern: (GeneratedPatternCredentials) -> Unit = {},
+    onSelectLockMethod: (LockMethod) -> Unit = {},
     onToggleLockEnabled: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onUpdateLockTimeout: (Int) -> Unit,
+    onUnlockAttemptFailed: () -> Unit = {},
+    onResetLockAttempts: () -> Unit = {},
+    onUpdateSalarySettings: (SalarySettings, JalaliDate, String) -> Unit = { _, _, _ -> },
+    onDeleteSalarySnapshot: (Long) -> Unit = {},
     onSetDebugProOverride: (Boolean) -> Unit,
     onOpenProUpgrade: () -> Unit,
     onCheckForUpdate: () -> Unit,
@@ -317,6 +333,17 @@ fun SettingsScreen(
                                     onOpenProUpgrade = onOpenProUpgrade,
                                 )
                             }
+                            item {
+                                FontCustomizationProSection(
+                                    selectedThemeOption = settings.appThemeOption,
+                                    selectedFontOption = settings.fontOption,
+                                    selectedFontScale = settings.fontScale,
+                                    isProUnlocked = isProUnlocked,
+                                    onSelectFontOption = onSelectFontOption,
+                                    onSelectFontScale = onSelectFontScale,
+                                    onOpenProUpgrade = onOpenProUpgrade,
+                                )
+                            }
                         }
 
                         SettingsCategory.CHART_CUSTOMIZATION -> {
@@ -333,6 +360,16 @@ fun SettingsScreen(
                         }
 
                         SettingsCategory.WORK_SCHEDULE -> {
+                            item {
+                                SalarySettingsSectionCard(
+                                    salarySettings = settings.salary,
+                                    salarySnapshots = salarySnapshots,
+                                    today = today,
+                                    dateFormat = settings.dateFormat,
+                                    onSaveSalarySettings = onUpdateSalarySettings,
+                                    onDeleteSnapshot = onDeleteSalarySnapshot,
+                                )
+                            }
                             item {
                                 SettingsBasicCard(title = "ساعات موظف و برنامه کاری") {
                                     SettingsStepperRow(
@@ -581,12 +618,12 @@ fun SettingsScreen(
                             item {
                                 if (!isProUnlocked) {
                                     ProCategoryLockScreenCard(
-                                        title = "قفل برنامه با پین و بیومتریک قفل است",
-                                        description = "برای محافظت از سوابق کاری و مالی خود با رمز پین امن، کد بازیابی یک‌بارمصرف و ورود با اثر انگشت، نسخه حرفه‌ای را فعال کنید. تنظیمات قبلی شما محفوظ می‌مانند.",
+                                        title = "قفل برنامه با پین، الگوی ۳×۳ و بیومتریک قفل است",
+                                        description = "برای محافظت از سوابق کاری و مالی خود با رمز پین امن، الگوی لمسی ۳×۳، کد بازیابی یک‌بارمصرف و ورود با اثر انگشت، نسخه حرفه‌ای را فعال کنید. تنظیمات قبلی شما محفوظ می‌مانند.",
                                         highlights = listOf(
                                             "رمز پین ۴ تا ۸ رقمی با هش امن (PBKDF2)",
-                                            "کد بازیابی یک‌بارمصرف هنگام فراموشی رمز",
-                                            "قفل خودکار با زمان‌بندی دلخواه در پس‌زمینه",
+                                            "الگوی لمسی ۳×۳ استاندارد اندروید با تایید و هش امن",
+                                            "کد بازیابی یک‌بارمصرف و محدودیت تلاش ناموفق",
                                             "بازگشایی سریع با اثر انگشت یا بیومتریک دستگاه",
                                         ),
                                         onUpgradeClick = onOpenProUpgrade,
@@ -598,9 +635,13 @@ fun SettingsScreen(
                                         isProUnlocked = true,
                                         canUseBiometric = canUseBiometric,
                                         onSetNewPin = onSetNewPin,
+                                        onSetNewPattern = onSetNewPattern,
+                                        onSelectLockMethod = onSelectLockMethod,
                                         onToggleLockEnabled = onToggleLockEnabled,
                                         onToggleBiometric = onToggleBiometric,
                                         onUpdateLockTimeout = onUpdateLockTimeout,
+                                        onUnlockAttemptFailed = onUnlockAttemptFailed,
+                                        onResetAttempts = onResetLockAttempts,
                                         onOpenProUpgrade = onOpenProUpgrade,
                                     )
                                 }
@@ -862,10 +903,7 @@ private fun SettingsCategoryHub(
 
         items(SettingsCategory.entries, key = { it.name }) { category ->
             val showLockedBadge = category.requiresPro && !isProUnlocked
-            Surface(
-                color = colors.surface,
-                shape = RoundedCornerShape(appearance.cardCorner),
-                border = BorderStroke(1.dp, colors.outlineVariant),
+            KarbanThemedCardSurface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 68.dp)
@@ -982,10 +1020,7 @@ private fun SettingsCategorySubpageHeader(
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(

@@ -52,9 +52,12 @@ import com.example.domain.model.ChartHeightMode
 import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.ProAccessStatus
 import com.example.ui.components.ChartBarEntry
+import com.example.ui.components.KarbanThemedCardSurface
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProCategoryLockScreenCard
 import com.example.ui.components.WorkTrendBarChart
+import com.example.ui.components.karbanCardColor
+import com.example.ui.components.karbanThemedBorder
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
 
@@ -70,8 +73,8 @@ enum class SettingsCategory(
         icon = Icons.Filled.WorkspacePremium,
     ),
     APPEARANCE_THEMES(
-        titleFa = "ظاهر و پوسته‌ها",
-        subtitleFa = "تم روشن/تیره، پالت رنگی، انحنای کارت‌ها و فشردگی",
+        titleFa = "ظاهر، پوسته‌ها و فونت",
+        subtitleFa = "۳ تم اختصاصی، فونت فارسی، اندازه متن، انحنا و فشردگی",
         icon = Icons.Filled.Palette,
     ),
     CHART_CUSTOMIZATION(
@@ -81,13 +84,13 @@ enum class SettingsCategory(
         requiresPro = true,
     ),
     WORK_SCHEDULE(
-        titleFa = "ساعات کاری و اضافه‌کاری",
-        subtitleFa = "ساعت موظف، شروع شیفت، روزهای کاری، مرخصی و تقویم",
+        titleFa = "ساعات کاری، اضافه‌کاری و حقوق",
+        subtitleFa = "ساعت موظف، شیفت، مرخصی، تقویم و حقوق ماهانه",
         icon = Icons.Filled.Schedule,
     ),
     SECURITY_LOCK(
         titleFa = "امنیت و قفل برنامه",
-        subtitleFa = "رمز پین امن، کد بازیابی یک‌بارمصرف و اثر انگشت",
+        subtitleFa = "پین امن، الگوی لمسی ۳×۳، کد بازیابی و اثر انگشت",
         icon = Icons.Filled.Lock,
         requiresPro = true,
     ),
@@ -324,9 +327,10 @@ fun DebugDeveloperProSection(
     val appearance = LocalKarbanAppearance.current
 
     Surface(
-        color = colors.surfaceVariant,
+        color = karbanCardColor(colors.surfaceVariant),
         shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outline),
+        border = karbanThemedBorder(colors.outline),
+        shadowElevation = appearance.cardShadowElevation,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("debug_developer_pro_card"),
@@ -405,10 +409,7 @@ internal fun SettingsBasicCard(
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(appearance.cardCorner),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(

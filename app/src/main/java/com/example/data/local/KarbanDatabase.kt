@@ -19,6 +19,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.model.AlertSoundOption
 import com.example.domain.model.AttendanceRecord
@@ -30,6 +32,7 @@ import com.example.domain.model.DailyPrayerTimes
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.RatingPromptState
 import com.example.domain.model.RecordType
+import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.WorkSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -54,6 +57,9 @@ data class AttendanceRecordEntity(
     val overtimeMinutes: Int,
     val shortageMinutes: Int,
     val isManualOverride: Boolean,
+    val isManualEntry: Boolean = false,
+    val breakStartMinutes: Int? = null,
+    val breakEndMinutes: Int? = null,
     val notes: String,
     val isDemoData: Boolean,
     val createdAt: Long,
@@ -78,6 +84,9 @@ fun AttendanceRecordEntity.toDomain(): AttendanceRecord? {
         overtimeMinutes = overtimeMinutes,
         shortageMinutes = shortageMinutes,
         isManualOverride = isManualOverride,
+        isManualEntry = isManualEntry,
+        breakStartMinutes = breakStartMinutes,
+        breakEndMinutes = breakEndMinutes,
         notes = notes,
         isDemoData = isDemoData,
         createdAt = createdAt,
@@ -101,6 +110,9 @@ fun AttendanceRecord.toEntity(): AttendanceRecordEntity = AttendanceRecordEntity
     overtimeMinutes = overtimeMinutes,
     shortageMinutes = shortageMinutes,
     isManualOverride = isManualOverride,
+    isManualEntry = isManualEntry,
+    breakStartMinutes = breakStartMinutes,
+    breakEndMinutes = breakEndMinutes,
     notes = notes,
     isDemoData = isDemoData,
     createdAt = createdAt,
@@ -254,23 +266,111 @@ interface CustomAlarmDao {
     }
 }
 
+@Entity(tableName = "salary_snapshots")
+data class SalarySnapshotEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val effectiveFromDateKey: String,
+    val effectiveEpochDay: Int,
+    val monthlyBaseSalary: Long,
+    val standardMonthlyHours: Int,
+    val overtimeMultiplier: Double,
+    val note: String,
+    val createdAt: Long,
+)
+
+fun SalarySnapshotEntity.toDomain(): SalarySnapshot = SalarySnapshot(
+    id = id,
+    effectiveFromDateKey = effectiveFromDateKey,
+    effectiveEpochDay = effectiveEpochDay,
+    monthlyBaseSalary = monthlyBaseSalary,
+    standardMonthlyHours = standardMonthlyHours,
+    overtimeMultiplier = overtimeMultiplier,
+    note = note,
+    createdAt = createdAt,
+)
+
+fun SalarySnapshot.toEntity(): SalarySnapshotEntity = SalarySnapshotEntity(
+    id = if (id > 0L) id else 0L,
+    effectiveFromDateKey = effectiveFromDateKey,
+    effectiveEpochDay = effectiveEpochDay,
+    monthlyBaseSalary = monthlyBaseSalary,
+    standardMonthlyHours = standardMonthlyHours,
+    overtimeMultiplier = overtimeMultiplier,
+    note = note,
+    createdAt = createdAt,
+)
+
+@Dao
+interface SalarySnapshotDao {
+    @Query("SELECT * FROM salary_snapshots ORDER BY effectiveEpochDay ASC, createdAt ASC, id ASC")
+    fun observeAll(): Flow<List<SalarySnapshotEntity>>
+
+    @Query("SELECT * FROM salary_snapshots ORDER BY effectiveEpochDay ASC, createdAt ASC, id ASC")
+    suspend fun getAllOnce(): List<SalarySnapshotEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SalarySnapshotEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<SalarySnapshotEntity>)
+
+    @Query("DELETE FROM salary_snapshots WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM salary_snapshots")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAll(entities: List<SalarySnapshotEntity>) {
+        deleteAll()
+        if (entities.isNotEmpty()) {
+            insertAll(entities)
+        }
+    }
+}
+
 @Database(
     entities = [
         AttendanceRecordEntity::class,
         CustomHolidayEntity::class,
         CustomAlarmEntity::class,
+        SalarySnapshotEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class KarbanDatabase : RoomDatabase() {
     abstract fun attendanceDao(): AttendanceDao
     abstract fun holidayDao(): CustomHolidayDao
     abstract fun alarmDao(): CustomAlarmDao
+    abstract fun salarySnapshotDao(): SalarySnapshotDao
 
     companion object {
         @Volatile
         private var INSTANCE: KarbanDatabase? = null
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE attendance_records ADD COLUMN isManualEntry INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE attendance_records ADD COLUMN breakStartMinutes INTEGER")
+                db.execSQL("ALTER TABLE attendance_records ADD COLUMN breakEndMinutes INTEGER")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS salary_snapshots (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        effectiveFromDateKey TEXT NOT NULL,
+                        effectiveEpochDay INTEGER NOT NULL,
+                        monthlyBaseSalary INTEGER NOT NULL,
+                        standardMonthlyHours INTEGER NOT NULL,
+                        overtimeMultiplier REAL NOT NULL,
+                        note TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
 
         fun getInstance(context: Context): KarbanDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -278,7 +378,7 @@ abstract class KarbanDatabase : RoomDatabase() {
                     context.applicationContext,
                     KarbanDatabase::class.java,
                     "karban_attendance.db",
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
         }
     }
@@ -300,6 +400,7 @@ class KarbanPreferencesStore(context: Context) {
         val PRO_PREVIEW_CONSUMED = booleanPreferencesKey("pro_preview_consumed")
         val COLLAPSED_CARDS = stringSetPreferencesKey("karban_collapsed_cards_v1")
         val COLLAPSED_DEFAULT_MIGRATED_V2 = booleanPreferencesKey("karban_collapsed_default_migrated_v2")
+        val COLLAPSED_DEFAULT_MIGRATED_V3 = booleanPreferencesKey("karban_collapsed_default_migrated_v3")
         val RATING_STATE_JSON = stringPreferencesKey("karban_rating_prompt_state_v1")
         val DEBUG_PRO_OVERRIDE = booleanPreferencesKey("debug_pro_override_v1")
     }
@@ -317,11 +418,20 @@ class KarbanPreferencesStore(context: Context) {
     }
 
     val collapsedCardsFlow: Flow<Set<String>> = appContext.karbanDataStore.data.map { prefs ->
-        val migrated = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
-        if (!migrated) {
-            CardCollapseIds.ALL_DEFAULT_COLLAPSED
+        resolveCollapsedCards(prefs)
+    }
+
+    private fun resolveCollapsedCards(prefs: Preferences): Set<String> {
+        val migratedV2 = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
+        if (!migratedV2) {
+            return CardCollapseIds.ALL_DEFAULT_COLLAPSED
+        }
+        val existing = prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
+        val migratedV3 = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V3] ?: false
+        return if (!migratedV3) {
+            existing + CardCollapseIds.ADDED_IN_V3
         } else {
-            prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
+            existing
         }
     }
 
@@ -348,20 +458,11 @@ class KarbanPreferencesStore(context: Context) {
     suspend fun ensureCollapsedByDefaultMigration(): Set<String> {
         var result: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
         appContext.karbanDataStore.edit { prefs ->
-            val migrated = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
-            if (!migrated) {
-                prefs[Keys.COLLAPSED_CARDS] = CardCollapseIds.ALL_DEFAULT_COLLAPSED
-                prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
-                result = CardCollapseIds.ALL_DEFAULT_COLLAPSED
-            } else {
-                val existing = prefs[Keys.COLLAPSED_CARDS]
-                if (existing == null) {
-                    prefs[Keys.COLLAPSED_CARDS] = CardCollapseIds.ALL_DEFAULT_COLLAPSED
-                    result = CardCollapseIds.ALL_DEFAULT_COLLAPSED
-                } else {
-                    result = existing
-                }
-            }
+            val resolved = resolveCollapsedCards(prefs)
+            prefs[Keys.COLLAPSED_CARDS] = resolved
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V3] = true
+            result = resolved
         }
         return result
     }
@@ -369,15 +470,11 @@ class KarbanPreferencesStore(context: Context) {
     suspend fun toggleCardCollapsed(cardId: String): Set<String> {
         var updated: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
         appContext.karbanDataStore.edit { prefs ->
-            val migrated = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
-            val current = if (!migrated) {
-                CardCollapseIds.ALL_DEFAULT_COLLAPSED
-            } else {
-                prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
-            }
+            val current = resolveCollapsedCards(prefs)
             updated = if (cardId in current) current - cardId else current + cardId
             prefs[Keys.COLLAPSED_CARDS] = updated
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V3] = true
         }
         return updated
     }
@@ -385,15 +482,11 @@ class KarbanPreferencesStore(context: Context) {
     suspend fun setCardCollapsed(cardId: String, collapsed: Boolean): Set<String> {
         var updated: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
         appContext.karbanDataStore.edit { prefs ->
-            val migrated = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] ?: false
-            val current = if (!migrated) {
-                CardCollapseIds.ALL_DEFAULT_COLLAPSED
-            } else {
-                prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
-            }
+            val current = resolveCollapsedCards(prefs)
             updated = if (collapsed) current + cardId else current - cardId
             prefs[Keys.COLLAPSED_CARDS] = updated
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V3] = true
         }
         return updated
     }
@@ -465,6 +558,7 @@ class KarbanPreferencesStore(context: Context) {
         appContext.karbanDataStore.edit { prefs ->
             prefs[Keys.COLLAPSED_CARDS] = cards
             prefs.remove(Keys.COLLAPSED_DEFAULT_MIGRATED_V2)
+            prefs.remove(Keys.COLLAPSED_DEFAULT_MIGRATED_V3)
         }
     }
 

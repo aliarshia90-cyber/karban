@@ -7,13 +7,18 @@ import com.example.data.local.KarbanDatabase
 import com.example.data.local.KarbanPreferencesStore
 import com.example.data.repository.AttendanceRepository
 import com.example.domain.jalali.JalaliDate
+import com.example.domain.model.AppFontOption
+import com.example.domain.model.AppFontScaleOption
 import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.ChartBarStyle
+import com.example.domain.model.LockMethod
 import com.example.domain.model.ProAccessSource
 import com.example.domain.model.RecordType
+import com.example.domain.model.SalarySettings
 import com.example.domain.pro.ProEntitlementVerifier
+import com.example.security.AppLockManager
 import com.example.ui.state.KarbanViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -82,13 +87,13 @@ class KarbanAppStateRobolectricTest {
         assertFalse(firstStatus.hasPurchasedPro)
         assertFalse(firstStatus.isDebugOverrideActive)
 
-        vm1.setAppThemeOption(AppThemeOption.PRO_BLUE)
+        vm1.setAppThemeOption(AppThemeOption.MINIMAL_LIGHT)
         vm1.updateChartStyle { it.copy(barStyle = ChartBarStyle.PILL) }
 
         val repo = AttendanceRepository(application)
         withTimeout(5_000) {
             while (
-                repo.getSettings().appThemeOption != AppThemeOption.PRO_BLUE ||
+                repo.getSettings().appThemeOption != AppThemeOption.MINIMAL_LIGHT ||
                 repo.getSettings().chartStyle.barStyle != ChartBarStyle.PILL
             ) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -108,7 +113,7 @@ class KarbanAppStateRobolectricTest {
         assertEquals(ProAccessSource.NONE, secondStatus.accessSource)
 
         val savedSettings = repo.getSettings()
-        assertEquals(AppThemeOption.PRO_BLUE, savedSettings.appThemeOption)
+        assertEquals(AppThemeOption.MINIMAL_LIGHT, savedSettings.appThemeOption)
         assertEquals(ChartBarStyle.PILL, savedSettings.chartStyle.barStyle)
     }
 
@@ -224,5 +229,52 @@ class KarbanAppStateRobolectricTest {
 
         val saved = repo.recordsFlow.first()
         assertEquals(1, saved.size)
+    }
+
+    @Test
+    fun salarySnapshotsFontCustomizationAndPatternLockPersistAcrossRestart() = runBlocking {
+        val application = app()
+        val repo = AttendanceRepository(application)
+        val vm = KarbanViewModel(application)
+        awaitInit(vm)
+
+        val d1 = JalaliDate(1404, 1, 1)
+        val d2 = JalaliDate(1404, 2, 1)
+        vm.updateSalarySettings(SalarySettings(22_000_000L, 220, 1.4), d1, "نرخ فروردین")
+        vm.updateSalarySettings(SalarySettings(33_000_000L, 220, 1.5), d2, "افزایش اردیبهشت")
+        vm.setFontOption(AppFontOption.FORMAL)
+        vm.setFontScale(AppFontScaleOption.LARGE)
+
+        val patternCreds = AppLockManager.createPatternCredentials(listOf(0, 3, 6, 7))
+        vm.setNewAppLockPattern(patternCreds)
+
+        withTimeout(5_000) {
+            while (
+                vm.salarySnapshots.value.size != 2 ||
+                repo.getSettings().fontOption != AppFontOption.FORMAL ||
+                !repo.getSettings().appLock.hasPatternConfigured
+            ) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(15)
+            }
+        }
+
+        val entitlement = ProEntitlementVerifier.createVerifiedEntitlement(
+            productId = "karban_pro_lifetime",
+            orderId = "GPA.TEST-PATTERN-LOCK",
+            purchaseToken = "verified-token-pattern",
+            purchasedAtMillis = 1_750_000_000_000L,
+            source = PlayPurchaseEvaluator.SOURCE_GOOGLE_PLAY,
+        )
+        repo.saveProEntitlement(entitlement)
+
+        val vmReloaded = KarbanViewModel(application)
+        awaitInit(vmReloaded)
+        assertEquals(2, vmReloaded.salarySnapshots.value.size)
+        assertEquals(AppFontOption.FORMAL, vmReloaded.settings.value.fontOption)
+        assertEquals(AppFontScaleOption.LARGE, vmReloaded.settings.value.fontScale)
+        assertEquals(LockMethod.PATTERN, vmReloaded.settings.value.appLock.lockMethod)
+        assertTrue(vmReloaded.settings.value.appLock.isEnabled)
+        assertTrue(vmReloaded.isAppLocked.value)
     }
 }

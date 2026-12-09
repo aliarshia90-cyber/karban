@@ -1,12 +1,15 @@
 package com.example.data.export
 
 import android.util.Xml
+import com.example.domain.calculation.SalaryCalculator
 import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.AppFontOption
+import com.example.domain.model.AppFontScaleOption
 import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AttendanceRecord
@@ -15,6 +18,8 @@ import com.example.domain.model.CustomHoliday
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.OvertimeRule
 import com.example.domain.model.RecordType
+import com.example.domain.model.SalarySettings
+import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.WorkSettings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -26,6 +31,7 @@ data class KarbanBackupPayload(
     val holidays: List<CustomHoliday>,
     val settings: WorkSettings?,
     val customAlarms: List<CustomAlarm>,
+    val salarySnapshots: List<SalarySnapshot> = emptyList(),
 )
 
 enum class ImportSourceKind(val labelFa: String) {
@@ -40,6 +46,7 @@ data class KarbanImportPreview(
     val holidays: List<CustomHoliday>,
     val settings: WorkSettings?,
     val customAlarms: List<CustomAlarm>,
+    val salarySnapshots: List<SalarySnapshot> = emptyList(),
     val replacesAllExistingData: Boolean,
 )
 
@@ -60,8 +67,11 @@ private data class BackupSettingsDto(
     val annualLeaveQuotaDays: Int = 26,
     val dateFormat: String = JalaliDateFormat.WEEKDAY_FULL.name,
     val appThemeOption: String = AppThemeOption.CLASSIC_NAVY_TURQUOISE.name,
+    val fontOption: String = AppFontOption.THEME_DEFAULT.name,
+    val fontScale: String = AppFontScaleOption.NORMAL.name,
     val cornerStyle: String = AppearanceCornerStyle.ROUNDED.name,
     val compactCards: Boolean = false,
+    val salary: SalarySettings = SalarySettings(),
 )
 
 @Serializable
@@ -79,6 +89,9 @@ private data class BackupRecordDto(
     val overtimeMinutes: Int = 0,
     val shortageMinutes: Int = 0,
     val isManualOverride: Boolean = false,
+    val isManualEntry: Boolean = false,
+    val breakStartMinutes: Int? = null,
+    val breakEndMinutes: Int? = null,
     val notes: String = "",
     val isDemoData: Boolean = false,
     val createdAt: Long = 0L,
@@ -96,14 +109,26 @@ private data class BackupAlarmDto(
 )
 
 @Serializable
+private data class BackupSalarySnapshotDto(
+    val effectiveFromDateKey: String,
+    val effectiveEpochDay: Int = 0,
+    val monthlyBaseSalary: Long = 0L,
+    val standardMonthlyHours: Int = 220,
+    val overtimeMultiplier: Double = 1.4,
+    val note: String = "",
+    val createdAt: Long = 0L,
+)
+
+@Serializable
 private data class BackupPayloadDto(
     val app: String = "Karban",
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val exportedAtMillis: Long = 0L,
     val settings: BackupSettingsDto? = null,
     val records: List<BackupRecordDto>? = null,
     val holidays: List<CustomHoliday> = emptyList(),
     val customAlarms: List<BackupAlarmDto> = emptyList(),
+    val salarySnapshots: List<BackupSalarySnapshotDto> = emptyList(),
 )
 
 object BackupAndExportManager {
@@ -267,7 +292,8 @@ object BackupAndExportManager {
         val otCol = headers.indexOfFirst { it.contains("اضافه") }
         val shCol = headers.indexOfFirst { it.contains("کسری") }
         val leaveCol = headers.indexOfFirst { it.contains("مرخصی") }
-        val manualCol = headers.indexOfFirst { it.contains("دستی") }
+        val manualOverrideCol = headers.indexOfFirst { it.contains("اصلاح دستی") }
+        val manualEntryCol = headers.indexOfFirst { it.contains("ثبت دستی") }
         val notesCol = headers.indexOfFirst { it.contains("یادداشت") }
 
         if (dateCol < 0 || typeCol < 0) return emptyList()
@@ -295,7 +321,8 @@ object BackupAndExportManager {
             val otMins = maxOf(0, (if (otCol >= 0) parseTimeMinutes(row.getOrNull(otCol).orEmpty()) else null) ?: 0)
             val shMins = maxOf(0, (if (shCol >= 0) parseTimeMinutes(row.getOrNull(shCol).orEmpty()) else null) ?: 0)
             val leaveMins = maxOf(0, (if (leaveCol >= 0) parseTimeMinutes(row.getOrNull(leaveCol).orEmpty()) else null) ?: 0)
-            val isManual = manualCol >= 0 && row.getOrNull(manualCol).orEmpty().trim() == "بله"
+            val isManual = manualOverrideCol >= 0 && row.getOrNull(manualOverrideCol).orEmpty().trim() == "بله"
+            val isManualEntry = manualEntryCol >= 0 && row.getOrNull(manualEntryCol).orEmpty().trim() == "بله"
             val notes = if (notesCol >= 0) row.getOrNull(notesCol).orEmpty().trim() else ""
 
             out.add(
@@ -312,6 +339,7 @@ object BackupAndExportManager {
                     overtimeMinutes = otMins,
                     shortageMinutes = shMins,
                     isManualOverride = isManual,
+                    isManualEntry = isManualEntry,
                     notes = notes,
                     isDemoData = false,
                     createdAt = now,
@@ -327,10 +355,11 @@ object BackupAndExportManager {
         holidays: List<CustomHoliday>,
         settings: WorkSettings,
         customAlarms: List<CustomAlarm> = emptyList(),
+        salarySnapshots: List<SalarySnapshot> = emptyList(),
     ): String {
         val payload = BackupPayloadDto(
             app = "Karban",
-            schemaVersion = 2,
+            schemaVersion = 3,
             exportedAtMillis = System.currentTimeMillis(),
             settings = BackupSettingsDto(
                 dailyRequiredMinutes = settings.dailyRequiredMinutes,
@@ -345,8 +374,11 @@ object BackupAndExportManager {
                 annualLeaveQuotaDays = settings.annualLeaveQuotaDays,
                 dateFormat = settings.dateFormat.name,
                 appThemeOption = settings.appThemeOption.name,
+                fontOption = settings.fontOption.name,
+                fontScale = settings.fontScale.name,
                 cornerStyle = settings.cornerStyle.name,
                 compactCards = settings.compactCards,
+                salary = settings.salary,
             ),
             records = records.map { r ->
                 BackupRecordDto(
@@ -363,6 +395,9 @@ object BackupAndExportManager {
                     overtimeMinutes = r.overtimeMinutes,
                     shortageMinutes = r.shortageMinutes,
                     isManualOverride = r.isManualOverride,
+                    isManualEntry = r.isManualEntry,
+                    breakStartMinutes = r.breakStartMinutes,
+                    breakEndMinutes = r.breakEndMinutes,
                     notes = r.notes,
                     isDemoData = r.isDemoData,
                     createdAt = r.createdAt,
@@ -378,6 +413,17 @@ object BackupAndExportManager {
                     isEnabled = a.isEnabled,
                     sound = a.sound.name,
                     volume = a.volume,
+                )
+            },
+            salarySnapshots = salarySnapshots.map { s ->
+                BackupSalarySnapshotDto(
+                    effectiveFromDateKey = s.effectiveFromDateKey,
+                    effectiveEpochDay = s.effectiveEpochDay,
+                    monthlyBaseSalary = s.monthlyBaseSalary,
+                    standardMonthlyHours = s.standardMonthlyHours,
+                    overtimeMultiplier = s.overtimeMultiplier,
+                    note = s.note,
+                    createdAt = s.createdAt,
                 )
             },
         )
@@ -405,6 +451,9 @@ object BackupAndExportManager {
                 overtimeMinutes = maxOf(0, item.overtimeMinutes),
                 shortageMinutes = maxOf(0, item.shortageMinutes),
                 isManualOverride = item.isManualOverride,
+                isManualEntry = item.isManualEntry,
+                breakStartMinutes = item.breakStartMinutes,
+                breakEndMinutes = item.breakEndMinutes,
                 notes = item.notes,
                 isDemoData = item.isDemoData,
                 createdAt = if (item.createdAt > 0L) item.createdAt else now,
@@ -430,6 +479,20 @@ object BackupAndExportManager {
             )
         }
 
+        val salarySnapshots = dto.salarySnapshots.mapNotNull { s ->
+            val date = JalaliDate.parseKey(s.effectiveFromDateKey) ?: return@mapNotNull null
+            SalarySnapshot(
+                id = 0L,
+                effectiveFromDateKey = date.key,
+                effectiveEpochDay = if (s.effectiveEpochDay > 0) s.effectiveEpochDay else date.toJulianDayNumber(),
+                monthlyBaseSalary = maxOf(0L, s.monthlyBaseSalary),
+                standardMonthlyHours = s.standardMonthlyHours.coerceIn(1, 744),
+                overtimeMultiplier = s.overtimeMultiplier.coerceIn(1.0, 5.0),
+                note = s.note,
+                createdAt = if (s.createdAt > 0L) s.createdAt else now,
+            )
+        }
+
         val parsedSettings = dto.settings?.let { s ->
             val defaults = WorkSettings()
             val workingDays = s.workingDays.filter { it in 0..6 }.ifEmpty { defaults.workingDays }
@@ -450,9 +513,12 @@ object BackupAndExportManager {
                 countHolidayWorkAsOvertime = s.countHolidayWorkAsOvertime,
                 annualLeaveQuotaDays = s.annualLeaveQuotaDays,
                 dateFormat = runCatching { JalaliDateFormat.valueOf(s.dateFormat) }.getOrDefault(defaults.dateFormat),
-                appThemeOption = runCatching { AppThemeOption.valueOf(s.appThemeOption) }.getOrDefault(defaults.appThemeOption),
+                appThemeOption = AppThemeOption.fromSerializedName(s.appThemeOption),
+                fontOption = runCatching { AppFontOption.valueOf(s.fontOption) }.getOrDefault(defaults.fontOption),
+                fontScale = runCatching { AppFontScaleOption.valueOf(s.fontScale) }.getOrDefault(defaults.fontScale),
                 cornerStyle = runCatching { AppearanceCornerStyle.valueOf(s.cornerStyle) }.getOrDefault(defaults.cornerStyle),
                 compactCards = s.compactCards,
+                salary = s.salary,
                 isDemoModeEnabled = false,
             )
         }
@@ -462,6 +528,7 @@ object BackupAndExportManager {
             holidays = holidays,
             settings = parsedSettings,
             customAlarms = customAlarms,
+            salarySnapshots = salarySnapshots,
         )
     }
 
@@ -469,6 +536,7 @@ object BackupAndExportManager {
         summary: MonthlyReportSummary,
         dateFormat: JalaliDateFormat,
         settings: WorkSettings = WorkSettings(),
+        salarySnapshots: List<SalarySnapshot> = emptyList(),
     ): String {
         val lines = mutableListOf<String>()
         val monthName = JALALI_MONTH_NAMES[summary.month - 1]
@@ -483,8 +551,19 @@ object BackupAndExportManager {
         lines.add("مرخصی استعلاجی (روز),${summary.medicalLeaveDays}")
         lines.add("مرخصی ساعتی,${csvEscape(PersianFormatters.formatDurationCompact(summary.hourlyLeaveMinutes))}")
         lines.add("ماموریت کاری (روز),${summary.businessTripDays}")
+        val earningsSummary = SalaryCalculator.summarizePeriod(
+            label = monthName,
+            records = summary.records,
+            snapshots = salarySnapshots,
+            fallbackSettings = settings.salary,
+        )
+        if (earningsSummary.hasSalaryConfigured) {
+            lines.add("درآمد برآوردی کل (تخمینی),${csvEscape(SalaryCalculator.formatCurrencyFa(earningsSummary.totalEarnings, settings.salary.currencyLabel))}")
+            lines.add("درآمد ساعات عادی (تخمینی),${csvEscape(SalaryCalculator.formatCurrencyFa(earningsSummary.normalEarnings, settings.salary.currencyLabel))}")
+            lines.add("درآمد اضافه‌کاری (تخمینی),${csvEscape(SalaryCalculator.formatCurrencyFa(earningsSummary.overtimeEarnings, settings.salary.currencyLabel))}")
+        }
         lines.add("")
-        lines.add("تاریخ,روز هفته,نوع ثبت,ساعت ورود,ساعت خروج,استراحت (دقیقه),شیفت شبانه,کارکرد خالص,اضافه‌کاری,کسری کار,تاخیر ورود,مدت مرخصی ساعتی,اصلاح دستی,یادداشت")
+        lines.add("تاریخ,روز هفته,نوع ثبت,ساعت ورود,ساعت خروج,استراحت (دقیقه),شیفت شبانه,کارکرد خالص,اضافه‌کاری,کسری کار,تاخیر ورود,مدت مرخصی ساعتی,اصلاح دستی,ثبت دستی,یادداشت")
 
         for (r in summary.records) {
             val dateStr = r.date.format(dateFormat)
@@ -502,6 +581,7 @@ object BackupAndExportManager {
             } else "-"
             val overnight = if (r.isOvernight) "بله" else "خیر"
             val manual = if (r.isManualOverride) "بله" else "خیر"
+            val manualEntry = if (r.isManualEntry) "بله" else "خیر"
 
             lines.add(
                 listOf(
@@ -518,6 +598,7 @@ object BackupAndExportManager {
                     csvEscape(late),
                     csvEscape(leave),
                     csvEscape(manual),
+                    csvEscape(manualEntry),
                     csvEscape(r.notes),
                 ).joinToString(",")
             )
@@ -530,6 +611,7 @@ object BackupAndExportManager {
         periodTitle: stringAlias,
         dateFormat: JalaliDateFormat,
         settings: WorkSettings,
+        salarySnapshots: List<SalarySnapshot> = emptyList(),
     ): String {
         val out = mutableListOf<String>()
         out.add("""<?xml version="1.0" encoding="UTF-8"?>""")
@@ -550,6 +632,13 @@ object BackupAndExportManager {
             out.add("      <Row>$cells</Row>")
         }
 
+        val earningsSummary = SalaryCalculator.summarizePeriod(
+            label = periodTitle,
+            records = summary.records,
+            snapshots = salarySnapshots,
+            fallbackSettings = settings.salary,
+        )
+
         appendRow(listOf("گزارش کاربان", periodTitle), "Title")
         appendRow(listOf("مجموع کارکرد", PersianFormatters.formatDurationCompact(summary.totalWorkMinutes)))
         appendRow(listOf("مجموع اضافه‌کاری", PersianFormatters.formatDurationCompact(summary.totalOvertimeMinutes)))
@@ -557,6 +646,9 @@ object BackupAndExportManager {
         appendRow(listOf("مجموع تاخیر ورود", PersianFormatters.formatDurationCompact(summary.totalLatenessMinutes)))
         appendRow(listOf("روزهای حضور", summary.attendanceDays.toString()))
         appendRow(listOf("روزهای غیبت", summary.totalAbsenceDays().toString()))
+        if (earningsSummary.hasSalaryConfigured) {
+            appendRow(listOf("برآورد کل درآمد (تخمینی)", SalaryCalculator.formatCurrencyFa(earningsSummary.totalEarnings, settings.salary.currencyLabel)))
+        }
         appendRow(listOf(""))
         appendRow(
             listOf(
@@ -573,6 +665,7 @@ object BackupAndExportManager {
                 "تاخیر ورود",
                 "مدت مرخصی ساعتی",
                 "اصلاح دستی",
+                "ثبت دستی",
                 "یادداشت",
             ),
             "Header",
@@ -605,6 +698,7 @@ object BackupAndExportManager {
                     late,
                     leave,
                     if (r.isManualOverride) "بله" else "خیر",
+                    if (r.isManualEntry) "بله" else "خیر",
                     r.notes,
                 )
             )
@@ -628,6 +722,7 @@ object BackupAndExportManager {
                 holidays = backup.holidays,
                 settings = backup.settings,
                 customAlarms = backup.customAlarms,
+                salarySnapshots = backup.salarySnapshots,
                 replacesAllExistingData = true,
             )
         }
