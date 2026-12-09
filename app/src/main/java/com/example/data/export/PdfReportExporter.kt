@@ -14,6 +14,7 @@ import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
+import com.example.domain.model.MonthlyPayrollRecord
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
 import com.example.domain.model.SalarySnapshot
@@ -33,6 +34,7 @@ object PdfReportExporter {
         dateFormat: JalaliDateFormat,
         settings: WorkSettings,
         salarySnapshots: List<SalarySnapshot> = emptyList(),
+        monthlyPayroll: MonthlyPayrollRecord? = null,
     ) {
         val baseTypeface = ResourcesCompat.getFont(context, R.font.vazirmatn) ?: Typeface.DEFAULT
         val boldTypeface = Typeface.create(baseTypeface, Typeface.BOLD)
@@ -290,6 +292,181 @@ object PdfReportExporter {
 
                     canvas.drawLine(MARGIN, y + 22f, rightEdge, y + 22f, strokePaint)
                     y += 22f
+                }
+            }
+
+            if (monthlyPayroll != null) {
+                val activeEarnings = monthlyPayroll.earnings.filter { it.enabled && it.amount > 0L }
+                val activeDeductions = monthlyPayroll.deductions.filter { it.enabled && it.amount > 0L }
+                val neededHeight = 148f +
+                    (activeEarnings.size + activeDeductions.size) * 16f +
+                    (if (monthlyPayroll.notes.isNotBlank()) 22f else 0f)
+
+                if (y + minOf(neededHeight, 160f) > PAGE_HEIGHT - MARGIN) {
+                    document.finishPage(page)
+                    pageNumber++
+                    pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+                    page = document.startPage(pageInfo)
+                    canvas = page.canvas
+                    preparePageCanvas(canvas)
+                    y = MARGIN
+                } else {
+                    y += 16f
+                }
+
+                val payCurrency = monthlyPayroll.currencyLabel.ifBlank { "تومان" }
+                fillPaint.color = Color.parseColor("#EEF2FF")
+                canvas.drawRoundRect(
+                    RectF(MARGIN, y, rightEdge, y + 74f),
+                    10f,
+                    10f,
+                    fillPaint,
+                )
+
+                val statusText = if (monthlyPayroll.isSavedSnapshot) {
+                    "فیش تایید و ذخیره‌شده"
+                } else {
+                    "برآورد زنده ماهانه"
+                }
+                textPaint.apply {
+                    color = Color.parseColor("#1E3A8A")
+                    textAlign = Paint.Align.RIGHT
+                    typeface = boldTypeface
+                    textSize = 11.5f
+                }
+                canvas.drawText(
+                    "خلاصه حقوق و مزایای $periodTitle ($statusText)",
+                    rightEdge - 12f,
+                    y + 20f,
+                    textPaint,
+                )
+
+                val payCols = listOf(
+                    "کل دریافتی" to SalaryCalculator.formatCurrencyFa(monthlyPayroll.grossEarnings, payCurrency),
+                    "کل کسورات" to SalaryCalculator.formatCurrencyFa(monthlyPayroll.totalDeductions, payCurrency),
+                    "خالص پرداختی" to SalaryCalculator.formatCurrencyFa(monthlyPayroll.netPay, payCurrency),
+                )
+                val pColW = contentWidth / 3f
+                payCols.forEachIndexed { idx, (label, valText) ->
+                    val cx = rightEdge - pColW * idx - pColW / 2f
+                    textPaint.apply {
+                        textAlign = Paint.Align.CENTER
+                        color = Color.parseColor("#475569")
+                        typeface = regularTypeface
+                        textSize = 8.5f
+                    }
+                    canvas.drawText(label, cx, y + 40f, textPaint)
+                    textPaint.apply {
+                        color = when (idx) {
+                            1 -> Color.parseColor("#B91C1C")
+                            2 -> Color.parseColor("#0F766E")
+                            else -> Color.parseColor("#0F2744")
+                        }
+                        typeface = boldTypeface
+                        textSize = 10.5f
+                    }
+                    canvas.drawText(valText, cx, y + 58f, textPaint)
+                }
+                y += 88f
+
+                fun ensurePayrollPageSpace(rowH: Float) {
+                    if (y + rowH > PAGE_HEIGHT - MARGIN) {
+                        document.finishPage(page)
+                        pageNumber++
+                        pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+                        page = document.startPage(pageInfo)
+                        canvas = page.canvas
+                        preparePageCanvas(canvas)
+                        y = MARGIN
+                    }
+                }
+
+                if (activeEarnings.isNotEmpty()) {
+                    ensurePayrollPageSpace(24f)
+                    textPaint.apply {
+                        textAlign = Paint.Align.RIGHT
+                        color = Color.parseColor("#0F766E")
+                        typeface = boldTypeface
+                        textSize = 10f
+                    }
+                    canvas.drawText("دریافتی‌ها:", rightEdge, y + 12f, textPaint)
+                    y += 18f
+                    activeEarnings.forEach { line ->
+                        ensurePayrollPageSpace(16f)
+                        textPaint.apply {
+                            textAlign = Paint.Align.RIGHT
+                            color = Color.parseColor("#1E293B")
+                            typeface = regularTypeface
+                            textSize = 9f
+                        }
+                        canvas.drawText(
+                            "• ${line.type.titleFa} (${line.mode.titleFa})",
+                            rightEdge - 8f,
+                            y + 11f,
+                            textPaint,
+                        )
+                        textPaint.apply {
+                            textAlign = Paint.Align.LEFT
+                            typeface = boldTypeface
+                        }
+                        canvas.drawText(
+                            SalaryCalculator.formatCurrencyFa(line.amount, payCurrency),
+                            MARGIN + 8f,
+                            y + 11f,
+                            textPaint,
+                        )
+                        y += 15f
+                    }
+                    y += 6f
+                }
+
+                if (activeDeductions.isNotEmpty()) {
+                    ensurePayrollPageSpace(24f)
+                    textPaint.apply {
+                        textAlign = Paint.Align.RIGHT
+                        color = Color.parseColor("#B91C1C")
+                        typeface = boldTypeface
+                        textSize = 10f
+                    }
+                    canvas.drawText("کسورات:", rightEdge, y + 12f, textPaint)
+                    y += 18f
+                    activeDeductions.forEach { line ->
+                        ensurePayrollPageSpace(16f)
+                        textPaint.apply {
+                            textAlign = Paint.Align.RIGHT
+                            color = Color.parseColor("#1E293B")
+                            typeface = regularTypeface
+                            textSize = 9f
+                        }
+                        canvas.drawText(
+                            "• ${line.type.titleFa} (${line.mode.titleFa})",
+                            rightEdge - 8f,
+                            y + 11f,
+                            textPaint,
+                        )
+                        textPaint.apply {
+                            textAlign = Paint.Align.LEFT
+                            typeface = boldTypeface
+                        }
+                        canvas.drawText(
+                            SalaryCalculator.formatCurrencyFa(line.amount, payCurrency),
+                            MARGIN + 8f,
+                            y + 11f,
+                            textPaint,
+                        )
+                        y += 15f
+                    }
+                }
+
+                if (monthlyPayroll.notes.isNotBlank()) {
+                    ensurePayrollPageSpace(20f)
+                    textPaint.apply {
+                        textAlign = Paint.Align.RIGHT
+                        color = Color.parseColor("#475569")
+                        typeface = regularTypeface
+                        textSize = 8.5f
+                    }
+                    canvas.drawText("یادداشت فیش: ${monthlyPayroll.notes}", rightEdge, y + 14f, textPaint)
                 }
             }
 

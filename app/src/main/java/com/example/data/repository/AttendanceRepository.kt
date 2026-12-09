@@ -7,17 +7,25 @@ import com.example.data.local.toDomain
 import com.example.data.local.toEntity
 import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
+import com.example.domain.model.AnnualLegalWageProfile
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
+import com.example.domain.model.DeductionCalculationMode
+import com.example.domain.model.EarningItemType
+import com.example.domain.model.MonthlyPayrollRecord
+import com.example.domain.model.PayrollCalculationMode
+import com.example.domain.model.PayrollEmployeeSettings
 import com.example.domain.model.PrayerSettings
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.RatingPromptState
 import com.example.domain.model.RecordType
 import com.example.domain.model.SalarySettings
 import com.example.domain.model.SalarySnapshot
+import com.example.domain.model.VariableMemoryEntry
 import com.example.domain.model.WorkSettings
+import com.example.domain.payroll.AnnualLegalWageCatalog
 import com.example.domain.prayer.PrayerTimesCalculator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,6 +36,8 @@ class AttendanceRepository(context: Context) {
     private val holidayDao = db.holidayDao()
     private val alarmDao = db.alarmDao()
     private val salarySnapshotDao = db.salarySnapshotDao()
+    private val monthlyPayrollDao = db.monthlyPayrollDao()
+    private val annualLegalRateDao = db.annualLegalRateDao()
     private val prefs = KarbanPreferencesStore(context)
 
     val recordsFlow: Flow<List<AttendanceRecord>> =
@@ -42,12 +52,27 @@ class AttendanceRepository(context: Context) {
     val salarySnapshotsFlow: Flow<List<SalarySnapshot>> =
         salarySnapshotDao.observeAll().map { list -> list.map { it.toDomain() } }
 
+    val monthlyPayrollsFlow: Flow<List<MonthlyPayrollRecord>> =
+        monthlyPayrollDao.observeAll().map { list -> list.mapNotNull { it.toDomain() } }
+
+    val annualLegalRatesFlow: Flow<List<AnnualLegalWageProfile>> =
+        annualLegalRateDao.observeAll().map { entities ->
+            mergeAnnualLegalProfiles(entities.mapNotNull { it.toDomain() })
+        }
+
     val settingsFlow: Flow<WorkSettings> = prefs.settingsFlow
+    val payrollEmployeeSettingsFlow: Flow<PayrollEmployeeSettings> = prefs.payrollEmployeeSettingsFlow
     val proEntitlementFlow: Flow<ProEntitlement> = prefs.proEntitlementFlow
     val proPreviewConsumedFlow: Flow<Boolean> = prefs.proPreviewConsumedFlow
     val collapsedCardsFlow: Flow<Set<String>> = prefs.collapsedCardsFlow
     val ratingStateFlow: Flow<RatingPromptState> = prefs.ratingStateFlow
     val debugProOverrideFlow: Flow<Boolean> = prefs.debugProOverrideFlow
+
+    private fun mergeAnnualLegalProfiles(saved: List<AnnualLegalWageProfile>): List<AnnualLegalWageProfile> {
+        val byYear = AnnualLegalWageCatalog.allDefaultProfiles().associateBy { it.jalaliYear }.toMutableMap()
+        saved.forEach { byYear[it.jalaliYear] = it }
+        return byYear.values.sortedByDescending { it.jalaliYear }
+    }
 
     suspend fun getAllRecords(): List<AttendanceRecord> =
         attendanceDao.getAllOnce().mapNotNull { it.toDomain() }
@@ -215,8 +240,180 @@ class AttendanceRepository(context: Context) {
                     note = note.trim(),
                 ),
             )
+            prefs.updatePayrollEmployeeSettings { current ->
+                val updatedFixed = current.fixedEarnings.toMutableMap()
+                updatedFixed[EarningItemType.BASE_SALARY.name] = newSalary.monthlyBaseSalary
+                current.copy(
+                    currencyLabel = newSalary.currencyLabel.ifBlank { current.currencyLabel },
+                    standardMonthlyHours = newSalary.standardMonthlyHours.coerceIn(1, 744),
+                    overtimeMultiplierOverride = newSalary.overtimeMultiplier.coerceIn(1.0, 5.0),
+                    fixedEarnings = updatedFixed,
+                )
+            }
         }
         return updatedSettings
+    }
+
+    suspend fun getMonthlyPayrolls(): List<MonthlyPayrollRecord> =
+        monthlyPayrollDao.getAllOnce().mapNotNull { it.toDomain() }
+
+    suspend fun getMonthlyPayroll(
+        employeeId: String = "default",
+        jalaliYear: Int,
+        jalaliMonth: Int,
+    ): MonthlyPayrollRecord? =
+        monthlyPayrollDao.getByEmployeeAndMonth(
+            employeeId = employeeId.ifBlank { "default" },
+            year = jalaliYear,
+            month = jalaliMonth,
+        )?.toDomain()
+
+    suspend fun saveMonthlyPayroll(
+        record: MonthlyPayrollRecord,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): MonthlyPayrollRecord {
+        val empId = record.employeeId.ifBlank { "default" }
+        val existing = monthlyPayrollDao.getByEmployeeAndMonth(
+            employeeId = empId,
+            year = record.jalaliYear,
+            month = record.jalaliMonth,
+        )
+        val idToUse = existing?.id ?: (if (record.id > 0L) record.id else 0L)
+        val createdAt = existing?.calculatedAtMillis
+            ?: (if (record.calculatedAtMillis > 0L) record.calculatedAtMillis else nowMillis)
+
+        val toSave = record.copy(
+            id = idToUse,
+            employeeId = empId,
+            isSavedSnapshot = true,
+            calculatedAtMillis = createdAt,
+            updatedAtMillis = nowMillis,
+        )
+        val generatedId = monthlyPayrollDao.upsert(toSave.toEntity())
+        val finalRecord = toSave.copy(id = if (idToUse > 0L) idToUse else generatedId)
+
+        // Remember variable amounts/notes & fixed values for future months without altering past months
+        prefs.updatePayrollEmployeeSettings { emp ->
+            val nextVarEarnings = emp.lastVariableEarnings.toMutableMap()
+            val nextFixedEarnings = emp.fixedEarnings.toMutableMap()
+            val nextEarningModes = emp.earningModes.toMutableMap()
+            val nextEarningEnabled = emp.earningEnabled.toMutableMap()
+            val nextEarningInsurable = emp.earningInsurable.toMutableMap()
+
+            finalRecord.earnings.forEach { line ->
+                nextEarningModes[line.type.name] = line.mode
+                nextEarningEnabled[line.type.name] = line.enabled
+                nextEarningInsurable[line.type.name] = line.isInsurable
+                when (line.mode) {
+                    PayrollCalculationMode.FIXED -> {
+                        nextFixedEarnings[line.type.name] = line.amount
+                    }
+                    PayrollCalculationMode.VARIABLE -> {
+                        if (line.enabled && (line.amount > 0L || line.hours > 0.0 || line.note.isNotBlank())) {
+                            nextVarEarnings[line.type.name] = VariableMemoryEntry(
+                                amount = line.amount,
+                                hours = line.hours,
+                                note = line.note,
+                                savedYear = finalRecord.jalaliYear,
+                                savedMonth = finalRecord.jalaliMonth,
+                            )
+                        }
+                    }
+                    PayrollCalculationMode.COMPUTED -> Unit
+                }
+            }
+
+            val nextVarDeductions = emp.lastVariableDeductions.toMutableMap()
+            val nextFixedDeductions = emp.fixedDeductions.toMutableMap()
+            val nextDeductionModes = emp.deductionModes.toMutableMap()
+            val nextDeductionEnabled = emp.deductionEnabled.toMutableMap()
+            val nextDeductionPercentages = emp.deductionPercentages.toMutableMap()
+            val nextDeductionPercentageBasis = emp.deductionPercentageBasis.toMutableMap()
+
+            finalRecord.deductions.forEach { line ->
+                nextDeductionModes[line.type.name] = line.mode
+                nextDeductionEnabled[line.type.name] = line.enabled
+                nextDeductionPercentageBasis[line.type.name] = line.percentageBasis
+                if (line.mode == DeductionCalculationMode.PERCENTAGE) {
+                    nextDeductionPercentages[line.type.name] = line.percentage
+                }
+                when (line.mode) {
+                    DeductionCalculationMode.FIXED -> {
+                        nextFixedDeductions[line.type.name] = line.amount
+                    }
+                    DeductionCalculationMode.VARIABLE -> {
+                        if (line.enabled && (line.amount > 0L || line.absentDays > 0 || line.absentHours > 0.0 || line.note.isNotBlank())) {
+                            nextVarDeductions[line.type.name] = VariableMemoryEntry(
+                                amount = line.amount,
+                                absentDays = line.absentDays,
+                                absentHours = line.absentHours,
+                                note = line.note,
+                                savedYear = finalRecord.jalaliYear,
+                                savedMonth = finalRecord.jalaliMonth,
+                            )
+                        }
+                    }
+                    DeductionCalculationMode.COMPUTED,
+                    DeductionCalculationMode.PERCENTAGE,
+                    DeductionCalculationMode.MANUAL,
+                    -> Unit
+                }
+            }
+
+            val childCount = finalRecord.earnings
+                .firstOrNull { it.type == EarningItemType.CHILD_ALLOWANCE }
+                ?.childrenCount ?: emp.eligibleChildrenCount
+
+            emp.copy(
+                currencyLabel = finalRecord.currencyLabel.ifBlank { emp.currencyLabel },
+                eligibleChildrenCount = childCount,
+                fixedEarnings = nextFixedEarnings,
+                earningModes = nextEarningModes,
+                earningEnabled = nextEarningEnabled,
+                earningInsurable = nextEarningInsurable,
+                lastVariableEarnings = nextVarEarnings,
+                fixedDeductions = nextFixedDeductions,
+                deductionPercentages = nextDeductionPercentages,
+                deductionPercentageBasis = nextDeductionPercentageBasis,
+                deductionModes = nextDeductionModes,
+                deductionEnabled = nextDeductionEnabled,
+                lastVariableDeductions = nextVarDeductions,
+            )
+        }
+
+        return finalRecord
+    }
+
+    suspend fun deleteMonthlyPayroll(id: Long) {
+        monthlyPayrollDao.deleteById(id)
+    }
+
+    suspend fun getPayrollEmployeeSettings(): PayrollEmployeeSettings =
+        prefs.getPayrollEmployeeSettings()
+
+    suspend fun savePayrollEmployeeSettings(settings: PayrollEmployeeSettings): PayrollEmployeeSettings =
+        prefs.savePayrollEmployeeSettings(settings)
+
+    suspend fun updatePayrollEmployeeSettings(
+        transform: (PayrollEmployeeSettings) -> PayrollEmployeeSettings,
+    ): PayrollEmployeeSettings = prefs.updatePayrollEmployeeSettings(transform)
+
+    suspend fun getAnnualLegalRates(): List<AnnualLegalWageProfile> =
+        mergeAnnualLegalProfiles(annualLegalRateDao.getAllOnce().mapNotNull { it.toDomain() })
+
+    suspend fun getAnnualLegalProfile(jalaliYear: Int): AnnualLegalWageProfile =
+        annualLegalRateDao.getByYear(jalaliYear)?.toDomain()
+            ?: AnnualLegalWageCatalog.defaultProfileForYear(jalaliYear)
+
+    suspend fun saveAnnualLegalProfile(profile: AnnualLegalWageProfile): AnnualLegalWageProfile {
+        val toSave = profile.copy(isCustomized = true)
+        annualLegalRateDao.upsert(toSave.toEntity())
+        return toSave
+    }
+
+    suspend fun resetAnnualLegalProfileToDefault(jalaliYear: Int): AnnualLegalWageProfile {
+        annualLegalRateDao.deleteByYear(jalaliYear)
+        return AnnualLegalWageCatalog.defaultProfileForYear(jalaliYear)
     }
 
     suspend fun restoreBackup(
@@ -225,6 +422,9 @@ class AttendanceRepository(context: Context) {
         settings: WorkSettings?,
         customAlarms: List<CustomAlarm> = emptyList(),
         salarySnapshots: List<SalarySnapshot> = emptyList(),
+        monthlyPayrolls: List<MonthlyPayrollRecord> = emptyList(),
+        annualLegalRates: List<AnnualLegalWageProfile> = emptyList(),
+        payrollEmployeeSettings: PayrollEmployeeSettings? = null,
     ) {
         val now = System.currentTimeMillis()
         val recordEntities = records.map { r ->
@@ -257,6 +457,32 @@ class AttendanceRepository(context: Context) {
             salarySnapshotDao.replaceAll(snapshotEntities)
         } else {
             salarySnapshotDao.deleteAll()
+        }
+
+        if (monthlyPayrolls.isNotEmpty()) {
+            val payrollEntities = monthlyPayrolls
+                .distinctBy { Triple(it.employeeId.ifBlank { "default" }, it.jalaliYear, it.jalaliMonth) }
+                .map { p ->
+                    p.copy(
+                        id = 0L,
+                        isSavedSnapshot = true,
+                        calculatedAtMillis = if (p.calculatedAtMillis > 0L) p.calculatedAtMillis else now,
+                        updatedAtMillis = if (p.updatedAtMillis > 0L) p.updatedAtMillis else now,
+                    ).toEntity()
+                }
+            monthlyPayrollDao.replaceAll(payrollEntities)
+        } else {
+            monthlyPayrollDao.deleteAll()
+        }
+
+        if (annualLegalRates.isNotEmpty()) {
+            annualLegalRateDao.replaceAll(annualLegalRates.map { it.toEntity(now) })
+        } else {
+            annualLegalRateDao.deleteAll()
+        }
+
+        if (payrollEmployeeSettings != null) {
+            prefs.savePayrollEmployeeSettings(payrollEmployeeSettings)
         }
 
         if (settings != null) {
@@ -294,6 +520,9 @@ class AttendanceRepository(context: Context) {
         attendanceDao.deleteAll()
         holidayDao.deleteAll()
         salarySnapshotDao.deleteAll()
+        monthlyPayrollDao.deleteAll()
+        annualLegalRateDao.deleteAll()
+        prefs.savePayrollEmployeeSettings(PayrollEmployeeSettings())
         updateSettings { it.copy(isDemoModeEnabled = false) }
     }
 

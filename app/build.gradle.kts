@@ -14,8 +14,8 @@ android {
         applicationId = "com.aistudio.karban.hrxmpq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.4.0"
+        versionCode = 9
+        versionName = "1.5.0"
 
         fun readBuildOption(name: String, defaultValue: String = ""): String {
             val fromProp = (project.findProperty(name) as? String)?.trim()?.ifEmpty { null }

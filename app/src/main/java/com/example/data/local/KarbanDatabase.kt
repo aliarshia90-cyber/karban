@@ -12,6 +12,7 @@ import com.example.BuildConfig
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -23,12 +24,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.AnnualLegalWageProfile
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.BazaarRatingPolicy
 import com.example.domain.model.CardCollapseIds
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
+import com.example.domain.model.MonthlyPayrollRecord
+import com.example.domain.model.PayrollEmployeeSettings
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.RatingPromptState
 import com.example.domain.model.RecordType
@@ -330,14 +334,171 @@ interface SalarySnapshotDao {
     }
 }
 
+@Entity(
+    tableName = "monthly_payrolls",
+    indices = [
+        Index(value = ["employeeId", "jalaliYear", "jalaliMonth"], unique = true),
+    ],
+)
+data class MonthlyPayrollEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val employeeId: String,
+    val jalaliYear: Int,
+    val jalaliMonth: Int,
+    val currencyLabel: String,
+    val linkedSalarySnapshotId: Long?,
+    val grossEarnings: Long,
+    val totalDeductions: Long,
+    val netPay: Long,
+    val insurableBase: Long,
+    val isManuallyConfirmed: Boolean,
+    val payloadJson: String,
+    val calculatedAtMillis: Long,
+    val updatedAtMillis: Long,
+)
+
+private val payrollRoomJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+fun MonthlyPayrollEntity.toDomain(): MonthlyPayrollRecord? {
+    return runCatching {
+        payrollRoomJson.decodeFromString(MonthlyPayrollRecord.serializer(), payloadJson).copy(
+            id = id,
+            isSavedSnapshot = true,
+        )
+    }.getOrNull()
+}
+
+fun MonthlyPayrollRecord.toEntity(): MonthlyPayrollEntity {
+    val normalized = copy(
+        employeeId = employeeId.ifBlank { "default" },
+        isSavedSnapshot = true,
+    )
+    return MonthlyPayrollEntity(
+        id = if (id > 0L) id else 0L,
+        employeeId = normalized.employeeId,
+        jalaliYear = normalized.jalaliYear,
+        jalaliMonth = normalized.jalaliMonth,
+        currencyLabel = normalized.currencyLabel.ifBlank { "تومان" },
+        linkedSalarySnapshotId = normalized.linkedSalarySnapshotId,
+        grossEarnings = normalized.grossEarnings,
+        totalDeductions = normalized.totalDeductions,
+        netPay = normalized.netPay,
+        insurableBase = normalized.ssoCappedInsurableBase,
+        isManuallyConfirmed = normalized.isManuallyConfirmed,
+        payloadJson = payrollRoomJson.encodeToString(MonthlyPayrollRecord.serializer(), normalized),
+        calculatedAtMillis = normalized.calculatedAtMillis,
+        updatedAtMillis = normalized.updatedAtMillis,
+    )
+}
+
+@Dao
+interface MonthlyPayrollDao {
+    @Query("SELECT * FROM monthly_payrolls ORDER BY jalaliYear DESC, jalaliMonth DESC, id DESC")
+    fun observeAll(): Flow<List<MonthlyPayrollEntity>>
+
+    @Query("SELECT * FROM monthly_payrolls ORDER BY jalaliYear DESC, jalaliMonth DESC, id DESC")
+    suspend fun getAllOnce(): List<MonthlyPayrollEntity>
+
+    @Query("SELECT * FROM monthly_payrolls WHERE employeeId = :employeeId AND jalaliYear = :year AND jalaliMonth = :month LIMIT 1")
+    suspend fun getByEmployeeAndMonth(employeeId: String, year: Int, month: Int): MonthlyPayrollEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: MonthlyPayrollEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertStrict(entity: MonthlyPayrollEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<MonthlyPayrollEntity>)
+
+    @Query("DELETE FROM monthly_payrolls WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM monthly_payrolls")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAll(entities: List<MonthlyPayrollEntity>) {
+        deleteAll()
+        if (entities.isNotEmpty()) {
+            insertAll(entities)
+        }
+    }
+}
+
+@Entity(tableName = "annual_legal_rates")
+data class AnnualLegalRateEntity(
+    @PrimaryKey
+    val jalaliYear: Int,
+    val isCustomized: Boolean,
+    val payloadJson: String,
+    val updatedAtMillis: Long,
+)
+
+fun AnnualLegalRateEntity.toDomain(): AnnualLegalWageProfile? {
+    return runCatching {
+        payrollRoomJson.decodeFromString(AnnualLegalWageProfile.serializer(), payloadJson).copy(
+            jalaliYear = jalaliYear,
+            isCustomized = isCustomized,
+        )
+    }.getOrNull()
+}
+
+fun AnnualLegalWageProfile.toEntity(nowMillis: Long = System.currentTimeMillis()): AnnualLegalRateEntity {
+    return AnnualLegalRateEntity(
+        jalaliYear = jalaliYear,
+        isCustomized = isCustomized,
+        payloadJson = payrollRoomJson.encodeToString(AnnualLegalWageProfile.serializer(), this),
+        updatedAtMillis = nowMillis,
+    )
+}
+
+@Dao
+interface AnnualLegalRateDao {
+    @Query("SELECT * FROM annual_legal_rates ORDER BY jalaliYear DESC")
+    fun observeAll(): Flow<List<AnnualLegalRateEntity>>
+
+    @Query("SELECT * FROM annual_legal_rates ORDER BY jalaliYear DESC")
+    suspend fun getAllOnce(): List<AnnualLegalRateEntity>
+
+    @Query("SELECT * FROM annual_legal_rates WHERE jalaliYear = :year LIMIT 1")
+    suspend fun getByYear(year: Int): AnnualLegalRateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: AnnualLegalRateEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<AnnualLegalRateEntity>)
+
+    @Query("DELETE FROM annual_legal_rates WHERE jalaliYear = :year")
+    suspend fun deleteByYear(year: Int)
+
+    @Query("DELETE FROM annual_legal_rates")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAll(entities: List<AnnualLegalRateEntity>) {
+        deleteAll()
+        if (entities.isNotEmpty()) {
+            insertAll(entities)
+        }
+    }
+}
+
 @Database(
     entities = [
         AttendanceRecordEntity::class,
         CustomHolidayEntity::class,
         CustomAlarmEntity::class,
         SalarySnapshotEntity::class,
+        MonthlyPayrollEntity::class,
+        AnnualLegalRateEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class KarbanDatabase : RoomDatabase() {
@@ -345,6 +506,8 @@ abstract class KarbanDatabase : RoomDatabase() {
     abstract fun holidayDao(): CustomHolidayDao
     abstract fun alarmDao(): CustomAlarmDao
     abstract fun salarySnapshotDao(): SalarySnapshotDao
+    abstract fun monthlyPayrollDao(): MonthlyPayrollDao
+    abstract fun annualLegalRateDao(): AnnualLegalRateDao
 
     companion object {
         @Volatile
@@ -372,13 +535,54 @@ abstract class KarbanDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS monthly_payrolls (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        employeeId TEXT NOT NULL,
+                        jalaliYear INTEGER NOT NULL,
+                        jalaliMonth INTEGER NOT NULL,
+                        currencyLabel TEXT NOT NULL,
+                        linkedSalarySnapshotId INTEGER,
+                        grossEarnings INTEGER NOT NULL,
+                        totalDeductions INTEGER NOT NULL,
+                        netPay INTEGER NOT NULL,
+                        insurableBase INTEGER NOT NULL,
+                        isManuallyConfirmed INTEGER NOT NULL,
+                        payloadJson TEXT NOT NULL,
+                        calculatedAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS index_monthly_payrolls_employeeId_jalaliYear_jalaliMonth
+                    ON monthly_payrolls (employeeId, jalaliYear, jalaliMonth)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS annual_legal_rates (
+                        jalaliYear INTEGER NOT NULL PRIMARY KEY,
+                        isCustomized INTEGER NOT NULL,
+                        payloadJson TEXT NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun getInstance(context: Context): KarbanDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     KarbanDatabase::class.java,
                     "karban_attendance.db",
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
         }
     }
@@ -401,12 +605,18 @@ class KarbanPreferencesStore(context: Context) {
         val COLLAPSED_CARDS = stringSetPreferencesKey("karban_collapsed_cards_v1")
         val COLLAPSED_DEFAULT_MIGRATED_V2 = booleanPreferencesKey("karban_collapsed_default_migrated_v2")
         val COLLAPSED_DEFAULT_MIGRATED_V3 = booleanPreferencesKey("karban_collapsed_default_migrated_v3")
+        val COLLAPSED_DEFAULT_MIGRATED_V4 = booleanPreferencesKey("karban_collapsed_default_migrated_v4")
         val RATING_STATE_JSON = stringPreferencesKey("karban_rating_prompt_state_v1")
         val DEBUG_PRO_OVERRIDE = booleanPreferencesKey("debug_pro_override_v1")
+        val PAYROLL_EMPLOYEE_SETTINGS_JSON = stringPreferencesKey("karban_payroll_employee_settings_v1")
     }
 
     val settingsFlow: Flow<WorkSettings> = appContext.karbanDataStore.data.map { prefs ->
         decodeSettings(prefs[Keys.SETTINGS_JSON])
+    }
+
+    val payrollEmployeeSettingsFlow: Flow<PayrollEmployeeSettings> = appContext.karbanDataStore.data.map { prefs ->
+        decodePayrollEmployeeSettings(prefs[Keys.PAYROLL_EMPLOYEE_SETTINGS_JSON])
     }
 
     val proEntitlementFlow: Flow<ProEntitlement> = appContext.karbanDataStore.data.map { prefs ->
@@ -426,13 +636,16 @@ class KarbanPreferencesStore(context: Context) {
         if (!migratedV2) {
             return CardCollapseIds.ALL_DEFAULT_COLLAPSED
         }
-        val existing = prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
+        var existing = prefs[Keys.COLLAPSED_CARDS] ?: CardCollapseIds.ALL_DEFAULT_COLLAPSED
         val migratedV3 = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V3] ?: false
-        return if (!migratedV3) {
-            existing + CardCollapseIds.ADDED_IN_V3
-        } else {
-            existing
+        if (!migratedV3) {
+            existing = existing + CardCollapseIds.ADDED_IN_V3
         }
+        val migratedV4 = prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V4] ?: false
+        if (!migratedV4) {
+            existing = existing + CardCollapseIds.ADDED_IN_V4
+        }
+        return existing
     }
 
     val ratingStateFlow: Flow<RatingPromptState> = appContext.karbanDataStore.data.map { prefs ->
@@ -462,6 +675,7 @@ class KarbanPreferencesStore(context: Context) {
             prefs[Keys.COLLAPSED_CARDS] = resolved
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V3] = true
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V4] = true
             result = resolved
         }
         return result
@@ -475,6 +689,7 @@ class KarbanPreferencesStore(context: Context) {
             prefs[Keys.COLLAPSED_CARDS] = updated
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V3] = true
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V4] = true
         }
         return updated
     }
@@ -487,6 +702,7 @@ class KarbanPreferencesStore(context: Context) {
             prefs[Keys.COLLAPSED_CARDS] = updated
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V3] = true
+            prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V4] = true
         }
         return updated
     }
@@ -559,6 +775,7 @@ class KarbanPreferencesStore(context: Context) {
             prefs[Keys.COLLAPSED_CARDS] = cards
             prefs.remove(Keys.COLLAPSED_DEFAULT_MIGRATED_V2)
             prefs.remove(Keys.COLLAPSED_DEFAULT_MIGRATED_V3)
+            prefs.remove(Keys.COLLAPSED_DEFAULT_MIGRATED_V4)
         }
     }
 
@@ -581,6 +798,30 @@ class KarbanPreferencesStore(context: Context) {
             val current = decodeSettings(prefs[Keys.SETTINGS_JSON])
             result = transform(current)
             prefs[Keys.SETTINGS_JSON] = json.encodeToString(WorkSettings.serializer(), result)
+        }
+        return result
+    }
+
+    suspend fun getPayrollEmployeeSettings(): PayrollEmployeeSettings =
+        payrollEmployeeSettingsFlow.first()
+
+    suspend fun savePayrollEmployeeSettings(settings: PayrollEmployeeSettings): PayrollEmployeeSettings {
+        appContext.karbanDataStore.edit { prefs ->
+            prefs[Keys.PAYROLL_EMPLOYEE_SETTINGS_JSON] =
+                json.encodeToString(PayrollEmployeeSettings.serializer(), settings)
+        }
+        return settings
+    }
+
+    suspend fun updatePayrollEmployeeSettings(
+        transform: (PayrollEmployeeSettings) -> PayrollEmployeeSettings,
+    ): PayrollEmployeeSettings {
+        var result = PayrollEmployeeSettings()
+        appContext.karbanDataStore.edit { prefs ->
+            val current = decodePayrollEmployeeSettings(prefs[Keys.PAYROLL_EMPLOYEE_SETTINGS_JSON])
+            result = transform(current)
+            prefs[Keys.PAYROLL_EMPLOYEE_SETTINGS_JSON] =
+                json.encodeToString(PayrollEmployeeSettings.serializer(), result)
         }
         return result
     }
@@ -624,6 +865,13 @@ class KarbanPreferencesStore(context: Context) {
         return runCatching {
             json.decodeFromString(WorkSettings.serializer(), raw)
         }.getOrDefault(WorkSettings())
+    }
+
+    private fun decodePayrollEmployeeSettings(raw: String?): PayrollEmployeeSettings {
+        if (raw.isNullOrBlank()) return PayrollEmployeeSettings()
+        return runCatching {
+            json.decodeFromString(PayrollEmployeeSettings.serializer(), raw)
+        }.getOrDefault(PayrollEmployeeSettings())
     }
 
     private fun decodePro(raw: String?): ProEntitlement {

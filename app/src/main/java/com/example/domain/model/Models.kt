@@ -238,6 +238,11 @@ object CardCollapseIds {
     const val PRAYER_CITY_SELECTION = "prayer_city_selection"
     const val PRAYER_CALCULATION_METHOD = "prayer_calculation_method"
 
+    const val PAYROLL_EARNINGS = "payroll_earnings"
+    const val PAYROLL_DEDUCTIONS = "payroll_deductions"
+    const val PAYROLL_HISTORY = "payroll_history"
+    const val PAYROLL_BREAKDOWN = "payroll_breakdown"
+
     val ALL_DEFAULT_COLLAPSED: Set<String> = setOf(
         DASHBOARD_PRO_ANALYTICS,
         DASHBOARD_PRAYER_TIMES,
@@ -255,12 +260,23 @@ object CardCollapseIds {
         PRAYER_ADHAN_SETTINGS,
         PRAYER_CITY_SELECTION,
         PRAYER_CALCULATION_METHOD,
+        PAYROLL_EARNINGS,
+        PAYROLL_DEDUCTIONS,
+        PAYROLL_HISTORY,
+        PAYROLL_BREAKDOWN,
     )
 
     val ADDED_IN_V3: Set<String> = setOf(
         DASHBOARD_SALARY_ESTIMATE,
         REPORTS_SALARY_ESTIMATE,
         REPORTS_COMPARISON,
+    )
+
+    val ADDED_IN_V4: Set<String> = setOf(
+        PAYROLL_EARNINGS,
+        PAYROLL_DEDUCTIONS,
+        PAYROLL_HISTORY,
+        PAYROLL_BREAKDOWN,
     )
 }
 

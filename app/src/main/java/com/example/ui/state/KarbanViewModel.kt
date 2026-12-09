@@ -17,9 +17,13 @@ import com.example.data.export.KarbanBackupPayload
 import com.example.data.export.KarbanImportPreview
 import com.example.data.export.PdfReportExporter
 import com.example.data.repository.AttendanceRepository
+import com.example.domain.calculation.MonthlyPayrollDraft
+import com.example.domain.calculation.PayrollCalculator
 import com.example.domain.calculation.WorkCalculator
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
+import com.example.domain.jalali.PersianFormatters
+import com.example.domain.model.AnnualLegalWageProfile
 import com.example.domain.model.AppFontOption
 import com.example.domain.model.AppFontScaleOption
 import com.example.domain.model.AppThemeOption
@@ -32,9 +36,15 @@ import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
 import com.example.domain.model.DailyPrayerTimes
+import com.example.domain.model.DeductionCalculationMode
 import com.example.domain.model.LockMethod
+import com.example.domain.model.MonthlyPayrollRecord
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.OvertimeRule
+import com.example.domain.model.PayrollCalculationMode
+import com.example.domain.model.PayrollDeductionLine
+import com.example.domain.model.PayrollEarningLine
+import com.example.domain.model.PayrollEmployeeSettings
 import com.example.domain.model.PrayerSettings
 import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProEntitlement
@@ -44,6 +54,7 @@ import com.example.domain.model.SalarySettings
 import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
+import com.example.domain.payroll.AnnualLegalWageCatalog
 import com.example.domain.pro.ProEntitlementVerifier
 import com.example.notifications.KarbanAlarmScheduler
 import com.example.security.AppLockManager
@@ -90,6 +101,19 @@ data class ReportsUiState(
     val settings: WorkSettings,
 )
 
+data class PayrollUiState(
+    val year: Int,
+    val month: Int,
+    val activePayroll: MonthlyPayrollRecord,
+    val savedRecordForMonth: MonthlyPayrollRecord?,
+    val hasUnsavedEdits: Boolean,
+    val employeeSettings: PayrollEmployeeSettings,
+    val annualProfile: AnnualLegalWageProfile,
+    val allAnnualProfiles: List<AnnualLegalWageProfile>,
+    val savedHistory: List<MonthlyPayrollRecord>,
+    val settings: WorkSettings,
+)
+
 private data class YearMonth(val year: Int, val month: Int)
 
 class KarbanViewModel(application: Application) : AndroidViewModel(application) {
@@ -104,12 +128,22 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
     private val _calendarYm = MutableStateFlow(YearMonth(initialToday.year, initialToday.month))
     private val _selectedCalendarDate = MutableStateFlow(initialToday)
     private val _reportYm = MutableStateFlow(YearMonth(initialToday.year, initialToday.month))
+    private val _payrollYm = MutableStateFlow(YearMonth(initialToday.year, initialToday.month))
+    private val _payrollDraftByYm = MutableStateFlow<Map<YearMonth, MonthlyPayrollDraft>>(emptyMap())
+    private val _payrollRecalcMonths = MutableStateFlow<Set<YearMonth>>(emptySet())
 
     val settings: StateFlow<WorkSettings> = repository.settingsFlow.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
         WorkSettings(),
     )
+
+    val payrollEmployeeSettings: StateFlow<PayrollEmployeeSettings> =
+        repository.payrollEmployeeSettingsFlow.stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            PayrollEmployeeSettings(),
+        )
 
     val proEntitlement: StateFlow<ProEntitlement> = repository.proEntitlementFlow.stateIn(
         viewModelScope,
@@ -190,6 +224,18 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope,
         SharingStarted.Eagerly,
         emptyList(),
+    )
+
+    val monthlyPayrolls: StateFlow<List<MonthlyPayrollRecord>> = repository.monthlyPayrollsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        emptyList(),
+    )
+
+    val annualLegalRates: StateFlow<List<AnnualLegalWageProfile>> = repository.annualLegalRatesFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        AnnualLegalWageCatalog.allDefaultProfiles(),
     )
 
     private val _todayPrayerTimes = MutableStateFlow<DailyPrayerTimes?>(null)
@@ -331,6 +377,117 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
             year = initialToday.year,
             month = initialToday.month,
             summary = WorkCalculator.summarizeMonth(initialToday.year, initialToday.month, emptyList()),
+            settings = WorkSettings(),
+        ),
+    )
+
+    private val defaultInitialAnnualProfile = AnnualLegalWageCatalog.defaultProfileForYear(initialToday.year)
+    private val defaultInitialPayroll = PayrollCalculator.calculateMonthlyPayroll(
+        jalaliYear = initialToday.year,
+        jalaliMonth = initialToday.month,
+        records = emptyList(),
+        workSettings = WorkSettings(),
+        salarySnapshots = emptyList(),
+        employeeSettings = PayrollEmployeeSettings(),
+        annualProfile = defaultInitialAnnualProfile,
+    )
+
+    val payrollUiState: StateFlow<PayrollUiState> = combine(
+        _payrollYm,
+        records,
+        settings,
+        salarySnapshots,
+        payrollEmployeeSettings,
+        annualLegalRates,
+        monthlyPayrolls,
+        _payrollDraftByYm,
+        _payrollRecalcMonths,
+    ) { arr ->
+        val ym = arr[0] as YearMonth
+        @Suppress("UNCHECKED_CAST")
+        val allRecords = arr[1] as List<AttendanceRecord>
+        val workSettings = arr[2] as WorkSettings
+        @Suppress("UNCHECKED_CAST")
+        val snaps = arr[3] as List<SalarySnapshot>
+        val empSettings = arr[4] as PayrollEmployeeSettings
+        @Suppress("UNCHECKED_CAST")
+        val annualList = arr[5] as List<AnnualLegalWageProfile>
+        @Suppress("UNCHECKED_CAST")
+        val savedList = arr[6] as List<MonthlyPayrollRecord>
+        @Suppress("UNCHECKED_CAST")
+        val draftsMap = arr[7] as Map<YearMonth, MonthlyPayrollDraft>
+        @Suppress("UNCHECKED_CAST")
+        val recalcSet = arr[8] as Set<YearMonth>
+
+        val empId = empSettings.employeeId.ifBlank { "default" }
+        val savedForMonth = savedList.firstOrNull {
+            it.employeeId.ifBlank { "default" } == empId &&
+                it.jalaliYear == ym.year &&
+                it.jalaliMonth == ym.month
+        }
+        val annualForYear = annualList.firstOrNull { it.jalaliYear == ym.year }
+            ?: AnnualLegalWageCatalog.defaultProfileForYear(ym.year)
+        val draft = draftsMap[ym]
+        val hasDraft = draft != null && (
+            draft.earningsOverrides.isNotEmpty() ||
+                draft.deductionsOverrides.isNotEmpty() ||
+                draft.notes.isNotBlank()
+            )
+
+        val activePayroll = if (savedForMonth != null && !hasDraft && ym !in recalcSet) {
+            savedForMonth
+        } else {
+            val baseDraft = if (draft != null) {
+                draft
+            } else if (savedForMonth != null) {
+                MonthlyPayrollDraft(
+                    earningsOverrides = savedForMonth.earnings.associateBy { it.type },
+                    deductionsOverrides = savedForMonth.deductions.associateBy { it.type },
+                    notes = savedForMonth.notes,
+                )
+            } else {
+                MonthlyPayrollDraft()
+            }
+            PayrollCalculator.calculateMonthlyPayroll(
+                jalaliYear = ym.year,
+                jalaliMonth = ym.month,
+                records = allRecords,
+                workSettings = workSettings,
+                salarySnapshots = snaps,
+                employeeSettings = empSettings,
+                annualProfile = annualForYear,
+                draft = baseDraft,
+                existingRecordId = savedForMonth?.id ?: 0L,
+                isSavedSnapshot = false,
+                isManuallyConfirmed = false,
+            )
+        }
+
+        PayrollUiState(
+            year = ym.year,
+            month = ym.month,
+            activePayroll = activePayroll,
+            savedRecordForMonth = savedForMonth,
+            hasUnsavedEdits = hasDraft || (savedForMonth != null && ym in recalcSet),
+            employeeSettings = empSettings,
+            annualProfile = annualForYear,
+            allAnnualProfiles = annualList,
+            savedHistory = savedList,
+            settings = workSettings,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        PayrollUiState(
+            year = initialToday.year,
+            month = initialToday.month,
+            activePayroll = defaultInitialPayroll,
+            savedRecordForMonth = null,
+            hasUnsavedEdits = false,
+            employeeSettings = PayrollEmployeeSettings(),
+            annualProfile = defaultInitialAnnualProfile,
+            allAnnualProfiles = AnnualLegalWageCatalog.allDefaultProfiles(),
+            savedHistory = emptyList(),
             settings = WorkSettings(),
         ),
     )
@@ -552,6 +709,232 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun changePayrollMonth(deltaMonths: Int) {
+        val current = _payrollYm.value
+        val shifted = JalaliDate(current.year, current.month, 1).plusMonths(deltaMonths)
+        _payrollYm.value = YearMonth(shifted.year, shifted.month)
+    }
+
+    fun selectPayrollYearMonth(year: Int, month: Int) {
+        if (month in 1..12 && year in 1300..1500) {
+            _payrollYm.value = YearMonth(year, month)
+        }
+    }
+
+    fun goToCurrentMonthPayroll() {
+        val t = JalaliDate.today()
+        _payrollYm.value = YearMonth(t.year, t.month)
+    }
+
+    fun updateEarningLineDraft(
+        updatedLine: PayrollEarningLine,
+        persistFixedSetting: Boolean = false,
+    ) {
+        val ym = _payrollYm.value
+        val currentState = payrollUiState.value
+        val existingDraft = _payrollDraftByYm.value[ym] ?: run {
+            val saved = currentState.savedRecordForMonth
+            if (saved != null) {
+                MonthlyPayrollDraft(
+                    earningsOverrides = saved.earnings.associateBy { it.type },
+                    deductionsOverrides = saved.deductions.associateBy { it.type },
+                    notes = saved.notes,
+                )
+            } else {
+                MonthlyPayrollDraft()
+            }
+        }
+        val nextEarnings = existingDraft.earningsOverrides.toMutableMap()
+        nextEarnings[updatedLine.type] = updatedLine
+        val nextMap = _payrollDraftByYm.value.toMutableMap()
+        nextMap[ym] = existingDraft.copy(earningsOverrides = nextEarnings)
+        _payrollDraftByYm.value = nextMap
+
+        if (persistFixedSetting || updatedLine.mode == PayrollCalculationMode.FIXED) {
+            viewModelScope.launch {
+                repository.updatePayrollEmployeeSettings { emp ->
+                    val nextFixed = emp.fixedEarnings.toMutableMap()
+                    val nextModes = emp.earningModes.toMutableMap()
+                    val nextEnabled = emp.earningEnabled.toMutableMap()
+                    val nextInsurable = emp.earningInsurable.toMutableMap()
+                    val nextNotes = emp.earningNotes.toMutableMap()
+
+                    nextModes[updatedLine.type.name] = updatedLine.mode
+                    nextEnabled[updatedLine.type.name] = updatedLine.enabled
+                    nextInsurable[updatedLine.type.name] = updatedLine.isInsurable
+                    if (updatedLine.mode == PayrollCalculationMode.FIXED || persistFixedSetting) {
+                        nextFixed[updatedLine.type.name] = updatedLine.manualInputAmount
+                    }
+                    if (updatedLine.note.isNotBlank()) {
+                        nextNotes[updatedLine.type.name] = updatedLine.note
+                    }
+                    emp.copy(
+                        eligibleChildrenCount = if (updatedLine.type == com.example.domain.model.EarningItemType.CHILD_ALLOWANCE) {
+                            updatedLine.childrenCount
+                        } else emp.eligibleChildrenCount,
+                        fixedEarnings = nextFixed,
+                        earningModes = nextModes,
+                        earningEnabled = nextEnabled,
+                        earningInsurable = nextInsurable,
+                        earningNotes = nextNotes,
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateDeductionLineDraft(
+        updatedLine: PayrollDeductionLine,
+        persistFixedSetting: Boolean = false,
+    ) {
+        val ym = _payrollYm.value
+        val currentState = payrollUiState.value
+        val existingDraft = _payrollDraftByYm.value[ym] ?: run {
+            val saved = currentState.savedRecordForMonth
+            if (saved != null) {
+                MonthlyPayrollDraft(
+                    earningsOverrides = saved.earnings.associateBy { it.type },
+                    deductionsOverrides = saved.deductions.associateBy { it.type },
+                    notes = saved.notes,
+                )
+            } else {
+                MonthlyPayrollDraft()
+            }
+        }
+        val nextDeductions = existingDraft.deductionsOverrides.toMutableMap()
+        nextDeductions[updatedLine.type] = updatedLine
+        val nextMap = _payrollDraftByYm.value.toMutableMap()
+        nextMap[ym] = existingDraft.copy(deductionsOverrides = nextDeductions)
+        _payrollDraftByYm.value = nextMap
+
+        if (persistFixedSetting || updatedLine.mode == DeductionCalculationMode.FIXED) {
+            viewModelScope.launch {
+                repository.updatePayrollEmployeeSettings { emp ->
+                    val nextFixed = emp.fixedDeductions.toMutableMap()
+                    val nextModes = emp.deductionModes.toMutableMap()
+                    val nextEnabled = emp.deductionEnabled.toMutableMap()
+                    val nextPcts = emp.deductionPercentages.toMutableMap()
+                    val nextBasis = emp.deductionPercentageBasis.toMutableMap()
+                    val nextNotes = emp.deductionNotes.toMutableMap()
+
+                    nextModes[updatedLine.type.name] = updatedLine.mode
+                    nextEnabled[updatedLine.type.name] = updatedLine.enabled
+                    nextBasis[updatedLine.type.name] = updatedLine.percentageBasis
+                    if (updatedLine.mode == DeductionCalculationMode.PERCENTAGE) {
+                        nextPcts[updatedLine.type.name] = updatedLine.percentage
+                    }
+                    if (updatedLine.mode == DeductionCalculationMode.FIXED || persistFixedSetting) {
+                        nextFixed[updatedLine.type.name] = updatedLine.manualInputAmount
+                    }
+                    if (updatedLine.note.isNotBlank()) {
+                        nextNotes[updatedLine.type.name] = updatedLine.note
+                    }
+                    emp.copy(
+                        fixedDeductions = nextFixed,
+                        deductionModes = nextModes,
+                        deductionEnabled = nextEnabled,
+                        deductionPercentages = nextPcts,
+                        deductionPercentageBasis = nextBasis,
+                        deductionNotes = nextNotes,
+                    )
+                }
+            }
+        }
+    }
+
+    fun updatePayrollNotesDraft(notes: String) {
+        val ym = _payrollYm.value
+        val existingDraft = _payrollDraftByYm.value[ym] ?: MonthlyPayrollDraft()
+        val nextMap = _payrollDraftByYm.value.toMutableMap()
+        nextMap[ym] = existingDraft.copy(notes = notes.take(200))
+        _payrollDraftByYm.value = nextMap
+    }
+
+    fun recalculateCurrentMonthPayrollFromLive() {
+        val ym = _payrollYm.value
+        val nextDrafts = _payrollDraftByYm.value.toMutableMap()
+        nextDrafts.remove(ym)
+        _payrollDraftByYm.value = nextDrafts
+        _payrollRecalcMonths.value = _payrollRecalcMonths.value + ym
+        showSnackbar("محاسبه این ماه بر اساس تردد و نرخ‌های فعلی به‌روزرسانی شد (تا پیش از ذخیره نهایی، سابقه قبلی تغییر نمی‌کند).")
+    }
+
+    fun saveCurrentMonthPayroll(
+        notesOverride: String? = null,
+        manuallyConfirmed: Boolean = true,
+    ) {
+        viewModelScope.launch {
+            val state = payrollUiState.value
+            val ym = YearMonth(state.year, state.month)
+            val recordToSave = state.activePayroll.copy(
+                isManuallyConfirmed = manuallyConfirmed,
+                notes = notesOverride?.trim() ?: state.activePayroll.notes,
+            )
+            repository.saveMonthlyPayroll(recordToSave)
+            val nextDrafts = _payrollDraftByYm.value.toMutableMap()
+            nextDrafts.remove(ym)
+            _payrollDraftByYm.value = nextDrafts
+            _payrollRecalcMonths.value = _payrollRecalcMonths.value - ym
+            audioManager.playSuccess()
+            showSnackbar("فیش حقوق و مزایای این ماه با موفقیت ذخیره شد.")
+        }
+    }
+
+    fun deleteSavedMonthlyPayroll(id: Long) {
+        viewModelScope.launch {
+            repository.deleteMonthlyPayroll(id)
+            audioManager.playWarning()
+            showSnackbar("سابقه حقوق این ماه حذف شد.")
+        }
+    }
+
+    fun updatePayrollEmployeeSettings(transform: (PayrollEmployeeSettings) -> PayrollEmployeeSettings) {
+        viewModelScope.launch {
+            val updated = repository.updatePayrollEmployeeSettings(transform)
+            val fixedBase = updated.fixedAmountFor(com.example.domain.model.EarningItemType.BASE_SALARY)
+            if (fixedBase > 0L) {
+                repository.updateSettings { ws ->
+                    ws.copy(
+                        salary = ws.salary.copy(
+                            monthlyBaseSalary = fixedBase,
+                            standardMonthlyHours = updated.standardMonthlyHours.coerceIn(1, 744),
+                            overtimeMultiplier = (updated.overtimeMultiplierOverride ?: ws.salary.overtimeMultiplier)
+                                .coerceIn(1.0, 5.0),
+                            currencyLabel = updated.currencyLabel.ifBlank { ws.salary.currencyLabel },
+                        ),
+                    )
+                }
+            } else {
+                repository.updateSettings { ws ->
+                    ws.copy(
+                        salary = ws.salary.copy(
+                            standardMonthlyHours = updated.standardMonthlyHours.coerceIn(1, 744),
+                            currencyLabel = updated.currencyLabel.ifBlank { ws.salary.currencyLabel },
+                        ),
+                    )
+                }
+            }
+            audioManager.playSuccess()
+            showSnackbar("تنظیمات ثابت حقوق و مزایای کارمند ذخیره شد.")
+        }
+    }
+
+    fun saveAnnualLegalProfile(profile: AnnualLegalWageProfile) {
+        viewModelScope.launch {
+            repository.saveAnnualLegalProfile(profile)
+            audioManager.playSuccess()
+            showSnackbar("نرخ‌های قانونی سال ${PersianFormatters.toPersianDigits(profile.jalaliYear)} ذخیره شد.")
+        }
+    }
+
+    fun resetAnnualLegalProfileToDefault(jalaliYear: Int) {
+        viewModelScope.launch {
+            repository.resetAnnualLegalProfileToDefault(jalaliYear)
+            audioManager.playSuccess()
+            showSnackbar("مقادیر قانونی سال ${PersianFormatters.toPersianDigits(jalaliYear)} به پیش‌فرض رسمی بازگردانی شد.")
+        }
+    }
+
     fun updateChartStyle(transform: (ChartStyleSettings) -> ChartStyleSettings) = mutateSettings {
         it.copy(chartStyle = transform(it.chartStyle))
     }
@@ -769,6 +1152,9 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         settings = settings.value,
         customAlarms = customAlarms.value,
         salarySnapshots = salarySnapshots.value,
+        monthlyPayrolls = monthlyPayrolls.value,
+        annualLegalRates = annualLegalRates.value,
+        payrollEmployeeSettings = payrollEmployeeSettings.value,
     )
 
     fun buildMonthlyCsv(
@@ -822,6 +1208,14 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val currentSettings = settings.value
         val currentSnapshots = salarySnapshots.value
+        val payrollState = payrollUiState.value
+        val matchingPayroll = monthlyPayrolls.value.firstOrNull {
+            it.jalaliYear == summary.year && it.jalaliMonth == summary.month
+        } ?: if (payrollState.year == summary.year && payrollState.month == summary.month) {
+            payrollState.activePayroll
+        } else {
+            null
+        }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -834,6 +1228,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
                             dateFormat = currentSettings.dateFormat,
                             settings = currentSettings,
                             salarySnapshots = currentSnapshots,
+                            monthlyPayroll = matchingPayroll,
                         )
                         stream.flush()
                     } ?: error("امکان ایجاد فایل PDF وجود ندارد.")
@@ -879,6 +1274,9 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
                 settings = payload.settings,
                 customAlarms = payload.customAlarms,
                 salarySnapshots = payload.salarySnapshots,
+                monthlyPayrolls = payload.monthlyPayrolls,
+                annualLegalRates = payload.annualLegalRates,
+                payrollEmployeeSettings = payload.payrollEmployeeSettings,
             )
             audioManager.playSuccess()
             showSnackbar("بازیابی پشتیبان با موفقیت انجام شد.")
@@ -894,6 +1292,9 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
                     settings = preview.settings,
                     customAlarms = preview.customAlarms,
                     salarySnapshots = preview.salarySnapshots,
+                    monthlyPayrolls = preview.monthlyPayrolls,
+                    annualLegalRates = preview.annualLegalRates,
+                    payrollEmployeeSettings = preview.payrollEmployeeSettings,
                 )
             } else {
                 repository.importReportRecords(preview.records)

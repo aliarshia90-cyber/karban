@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -85,6 +86,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.export.KarbanBackupPayload
@@ -105,6 +107,7 @@ import com.example.ui.components.karbanCardColor
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.PayrollScreen
 import com.example.ui.screens.PrayerTimesScreen
 import com.example.ui.screens.ProUpgradeScreen
 import com.example.ui.screens.RecordEditorScreen
@@ -122,6 +125,7 @@ private enum class KarbanTab(val labelFa: String, val icon: ImageVector) {
     DASHBOARD("خانه", Icons.Filled.Home),
     CALENDAR("تقویم", Icons.Filled.CalendarMonth),
     REPORTS("گزارش‌ها", Icons.Filled.BarChart),
+    PAYROLL("حقوق و مزایا", Icons.Filled.AccountBalanceWallet),
     SETTINGS("تنظیمات", Icons.Filled.Settings),
 }
 
@@ -197,6 +201,8 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
     val dashboardUiState by viewModel.dashboardUiState.collectAsStateWithLifecycle()
     val calendarUiState by viewModel.calendarUiState.collectAsStateWithLifecycle()
     val reportsUiState by viewModel.reportsUiState.collectAsStateWithLifecycle()
+    val monthlyPayrolls by viewModel.monthlyPayrolls.collectAsStateWithLifecycle()
+    val payrollUiState by viewModel.payrollUiState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(KarbanTab.DASHBOARD) }
     var selectedSettingsCategory by remember { mutableStateOf<SettingsCategory?>(null) }
@@ -868,8 +874,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                     label = {
                                         Text(
                                             text = tab.labelFa,
+                                            fontSize = 11.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
@@ -1111,6 +1120,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             collapsedCards = collapsedCards,
                             allRecords = records,
                             salarySnapshots = salarySnapshots,
+                            monthlyPayrolls = monthlyPayrolls,
                             onToggleCardCollapsed = { cardId ->
                                 viewModel.audioManager.playClick()
                                 viewModel.toggleCardCollapsed(cardId)
@@ -1168,6 +1178,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                 currentTab = KarbanTab.SETTINGS
                                 selectedSettingsCategory = SettingsCategory.WORK_SCHEDULE
                             },
+                            onOpenPayrollTab = {
+                                viewModel.audioManager.playClick()
+                                viewModel.selectPayrollYearMonth(reportsUiState.year, reportsUiState.month)
+                                currentTab = KarbanTab.PAYROLL
+                            },
                             onOpenProUpgrade = {
                                 viewModel.audioManager.playClick()
                                 secondaryRoute = SecondaryRoute.PRO_UPGRADE
@@ -1185,6 +1200,58 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                 viewModel.deleteRecord(id)
                                 viewModel.audioManager.playWarning()
                                 viewModel.showSnackbar("رکورد حذف شد.")
+                            },
+                        )
+
+                        KarbanTab.PAYROLL -> PayrollScreen(
+                            uiState = payrollUiState,
+                            collapsedCards = collapsedCards,
+                            onToggleCardCollapsed = { cardId ->
+                                viewModel.audioManager.playClick()
+                                viewModel.toggleCardCollapsed(cardId)
+                            },
+                            onPrevMonth = {
+                                viewModel.audioManager.playClick()
+                                viewModel.changePayrollMonth(-1)
+                            },
+                            onNextMonth = {
+                                viewModel.audioManager.playClick()
+                                viewModel.changePayrollMonth(1)
+                            },
+                            onGoCurrentMonth = {
+                                viewModel.audioManager.playClick()
+                                viewModel.goToCurrentMonthPayroll()
+                            },
+                            onSelectYearMonth = { yr, mo ->
+                                viewModel.audioManager.playClick()
+                                viewModel.selectPayrollYearMonth(yr, mo)
+                            },
+                            onUpdateEarningLine = { updatedLine, persistFixed ->
+                                viewModel.audioManager.playClick()
+                                viewModel.updateEarningLineDraft(updatedLine, persistFixed)
+                            },
+                            onUpdateDeductionLine = { updatedLine, persistFixed ->
+                                viewModel.audioManager.playClick()
+                                viewModel.updateDeductionLineDraft(updatedLine, persistFixed)
+                            },
+                            onRecalculateLive = {
+                                viewModel.audioManager.playClick()
+                                viewModel.recalculateCurrentMonthPayrollFromLive()
+                            },
+                            onSaveMonthlyPayroll = { notes ->
+                                viewModel.saveCurrentMonthPayroll(notesOverride = notes, manuallyConfirmed = true)
+                            },
+                            onDeleteSavedPayroll = { id ->
+                                viewModel.deleteSavedMonthlyPayroll(id)
+                            },
+                            onSaveEmployeeSettings = { empSettings ->
+                                viewModel.updatePayrollEmployeeSettings { empSettings }
+                            },
+                            onSaveAnnualProfile = { profile ->
+                                viewModel.saveAnnualLegalProfile(profile)
+                            },
+                            onResetAnnualProfile = { yr ->
+                                viewModel.resetAnnualLegalProfileToDefault(yr)
                             },
                         )
 

@@ -63,6 +63,7 @@ import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
+import com.example.domain.model.MonthlyPayrollRecord
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
 import com.example.domain.model.SalarySnapshot
@@ -103,6 +104,7 @@ fun ReportsScreen(
     collapsedCards: Set<String>,
     allRecords: List<AttendanceRecord> = emptyList(),
     salarySnapshots: List<SalarySnapshot> = emptyList(),
+    monthlyPayrolls: List<MonthlyPayrollRecord> = emptyList(),
     onToggleCardCollapsed: (String) -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
@@ -112,6 +114,7 @@ fun ReportsScreen(
     onExportExcel: (MonthlyReportSummary, String) -> Unit,
     onRequestImportFile: () -> Unit,
     onOpenSalarySettings: () -> Unit = {},
+    onOpenPayrollTab: () -> Unit = {},
     onOpenProUpgrade: () -> Unit,
     onEditRecord: (AttendanceRecord) -> Unit,
     onDeleteRecord: (Long) -> Unit,
@@ -125,6 +128,9 @@ fun ReportsScreen(
 
     val summary = uiState.summary
     val periodTitle = "${JALALI_MONTH_NAMES[uiState.month - 1]} ${PersianFormatters.toPersianDigits(uiState.year)}"
+    val matchingSavedPayroll = remember(monthlyPayrolls, uiState.year, uiState.month) {
+        monthlyPayrolls.firstOrNull { it.jalaliYear == uiState.year && it.jalaliMonth == uiState.month }
+    }
 
     val filteredRecords = remember(summary.records, activeFilter) {
         when (activeFilter) {
@@ -314,9 +320,11 @@ fun ReportsScreen(
                 summary = summary,
                 settings = uiState.settings,
                 salarySnapshots = salarySnapshots,
+                monthlyPayroll = matchingSavedPayroll,
                 collapsedCards = collapsedCards,
                 onToggleCardCollapsed = onToggleCardCollapsed,
                 onOpenSalarySettings = onOpenSalarySettings,
+                onOpenPayrollTab = onOpenPayrollTab,
             )
         }
 

@@ -50,6 +50,7 @@ import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
+import com.example.domain.model.MonthlyPayrollRecord
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
 import com.example.domain.model.SalarySnapshot
@@ -85,9 +86,11 @@ fun ReportsSalarySummaryCard(
     summary: MonthlyReportSummary,
     settings: WorkSettings,
     salarySnapshots: List<SalarySnapshot>,
+    monthlyPayroll: MonthlyPayrollRecord? = null,
     collapsedCards: Set<String>,
     onToggleCardCollapsed: (String) -> Unit,
     onOpenSalarySettings: () -> Unit,
+    onOpenPayrollTab: () -> Unit = {},
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
@@ -179,6 +182,60 @@ fun ReportsSalarySummaryCard(
                 .testTag("reports_salary_card"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (monthlyPayroll != null) {
+                val pCur = monthlyPayroll.currencyLabel.ifBlank { currency }
+                Surface(
+                    color = colors.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reports_payroll_integrated_box"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (monthlyPayroll.isSavedSnapshot) {
+                                    "فیش ذخیره‌شده حقوق و مزایای $periodTitle"
+                                } else {
+                                    "خلاصه حقوق و مزایای $periodTitle"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.primary,
+                            )
+                            TextButton(
+                                onClick = onOpenPayrollTab,
+                                modifier = Modifier.testTag("reports_open_payroll_tab_button"),
+                            ) {
+                                Text("باز کردن تب حقوق", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        ReportKeyValueRow(
+                            label = "جمع کل دریافتی",
+                            value = SalaryCalculator.formatCurrencyFa(monthlyPayroll.grossEarnings, pCur),
+                            accent = colors.primary,
+                        )
+                        ReportKeyValueRow(
+                            label = "جمع کل کسورات",
+                            value = SalaryCalculator.formatCurrencyFa(monthlyPayroll.totalDeductions, pCur),
+                            accent = colors.error,
+                        )
+                        ReportKeyValueRow(
+                            label = "خالص پرداختی",
+                            value = SalaryCalculator.formatCurrencyFa(monthlyPayroll.netPay, pCur),
+                            accent = colors.chartWork,
+                        )
+                    }
+                }
+            }
+
             if (!monthEarnings.hasSalaryConfigured) {
                 Text(
                     text = "برای مشاهده برآورد حقوق ماهانه، هفتگی و روزانه، مبلغ حقوق پایه ماهانه خود را ثبت کنید.",

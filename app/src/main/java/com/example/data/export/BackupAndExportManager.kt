@@ -8,6 +8,7 @@ import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AlertSoundOption
+import com.example.domain.model.AnnualLegalWageProfile
 import com.example.domain.model.AppFontOption
 import com.example.domain.model.AppFontScaleOption
 import com.example.domain.model.AppThemeOption
@@ -15,8 +16,10 @@ import com.example.domain.model.AppearanceCornerStyle
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.CustomHoliday
+import com.example.domain.model.MonthlyPayrollRecord
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.OvertimeRule
+import com.example.domain.model.PayrollEmployeeSettings
 import com.example.domain.model.RecordType
 import com.example.domain.model.SalarySettings
 import com.example.domain.model.SalarySnapshot
@@ -32,6 +35,9 @@ data class KarbanBackupPayload(
     val settings: WorkSettings?,
     val customAlarms: List<CustomAlarm>,
     val salarySnapshots: List<SalarySnapshot> = emptyList(),
+    val monthlyPayrolls: List<MonthlyPayrollRecord> = emptyList(),
+    val annualLegalRates: List<AnnualLegalWageProfile> = emptyList(),
+    val payrollEmployeeSettings: PayrollEmployeeSettings? = null,
 )
 
 enum class ImportSourceKind(val labelFa: String) {
@@ -47,6 +53,9 @@ data class KarbanImportPreview(
     val settings: WorkSettings?,
     val customAlarms: List<CustomAlarm>,
     val salarySnapshots: List<SalarySnapshot> = emptyList(),
+    val monthlyPayrolls: List<MonthlyPayrollRecord> = emptyList(),
+    val annualLegalRates: List<AnnualLegalWageProfile> = emptyList(),
+    val payrollEmployeeSettings: PayrollEmployeeSettings? = null,
     val replacesAllExistingData: Boolean,
 )
 
@@ -122,13 +131,16 @@ private data class BackupSalarySnapshotDto(
 @Serializable
 private data class BackupPayloadDto(
     val app: String = "Karban",
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val exportedAtMillis: Long = 0L,
     val settings: BackupSettingsDto? = null,
     val records: List<BackupRecordDto>? = null,
     val holidays: List<CustomHoliday> = emptyList(),
     val customAlarms: List<BackupAlarmDto> = emptyList(),
     val salarySnapshots: List<BackupSalarySnapshotDto> = emptyList(),
+    val monthlyPayrolls: List<MonthlyPayrollRecord> = emptyList(),
+    val annualLegalRates: List<AnnualLegalWageProfile> = emptyList(),
+    val payrollEmployeeSettings: PayrollEmployeeSettings? = null,
 )
 
 object BackupAndExportManager {
@@ -356,10 +368,13 @@ object BackupAndExportManager {
         settings: WorkSettings,
         customAlarms: List<CustomAlarm> = emptyList(),
         salarySnapshots: List<SalarySnapshot> = emptyList(),
+        monthlyPayrolls: List<MonthlyPayrollRecord> = emptyList(),
+        annualLegalRates: List<AnnualLegalWageProfile> = emptyList(),
+        payrollEmployeeSettings: PayrollEmployeeSettings? = null,
     ): String {
         val payload = BackupPayloadDto(
             app = "Karban",
-            schemaVersion = 3,
+            schemaVersion = 4,
             exportedAtMillis = System.currentTimeMillis(),
             settings = BackupSettingsDto(
                 dailyRequiredMinutes = settings.dailyRequiredMinutes,
@@ -426,6 +441,9 @@ object BackupAndExportManager {
                     createdAt = s.createdAt,
                 )
             },
+            monthlyPayrolls = monthlyPayrolls,
+            annualLegalRates = annualLegalRates.filter { it.isCustomized },
+            payrollEmployeeSettings = payrollEmployeeSettings,
         )
         return json.encodeToString(BackupPayloadDto.serializer(), payload)
     }
@@ -529,6 +547,9 @@ object BackupAndExportManager {
             settings = parsedSettings,
             customAlarms = customAlarms,
             salarySnapshots = salarySnapshots,
+            monthlyPayrolls = dto.monthlyPayrolls.filter { it.jalaliMonth in 1..12 && it.jalaliYear in 1300..1500 },
+            annualLegalRates = dto.annualLegalRates.filter { it.jalaliYear in 1300..1500 },
+            payrollEmployeeSettings = dto.payrollEmployeeSettings,
         )
     }
 
@@ -723,6 +744,9 @@ object BackupAndExportManager {
                 settings = backup.settings,
                 customAlarms = backup.customAlarms,
                 salarySnapshots = backup.salarySnapshots,
+                monthlyPayrolls = backup.monthlyPayrolls,
+                annualLegalRates = backup.annualLegalRates,
+                payrollEmployeeSettings = backup.payrollEmployeeSettings,
                 replacesAllExistingData = true,
             )
         }
