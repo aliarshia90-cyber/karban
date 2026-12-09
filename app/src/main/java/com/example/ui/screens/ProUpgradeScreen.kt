@@ -55,7 +55,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.billing.PlayBillingUiState
+import com.example.billing.BillingStore
+import com.example.billing.BillingUiState
 import com.example.domain.model.ProAccessSource
 import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProFeature
@@ -72,7 +73,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 fun ProUpgradeScreen(
     proStatus: ProAccessStatus,
-    billingState: PlayBillingUiState,
+    billingState: BillingUiState,
     onPurchaseClick: (Activity?) -> Unit,
     onRestoreClick: () -> Unit,
     onBack: () -> Unit,
@@ -87,6 +88,10 @@ fun ProUpgradeScreen(
     val isPreview = proStatus.accessSource == ProAccessSource.ONE_TIME_PREVIEW
     val isDebugOverride = proStatus.accessSource == ProAccessSource.DEBUG_OVERRIDE
     val isAnyProActive = proStatus.isProAccessible
+    val isBazaarStore = billingState.store == BillingStore.CAFE_BAZAAR
+    val isPurchasedFromBazaar = proStatus.accessSource == ProAccessSource.BAZAAR_BILLING_PURCHASE
+    val activeStoreName = if (isBazaarStore) "کافه‌بازار" else "Google Play"
+    val purchasedStoreName = if (isPurchasedFromBazaar) "کافه‌بازار" else "Google Play"
 
     Scaffold(
         containerColor = colors.background,
@@ -185,13 +190,17 @@ fun ProUpgradeScreen(
                                     Text(
                                         text = when {
                                             isPurchased ->
-                                                "تمامی ۱۴ قابلیت حرفه‌ای با مجوز Google Play به‌صورت دائمی فعال هستند."
+                                                "تمامی ۱۴ قابلیت حرفه‌ای با مجوز $purchasedStoreName به‌صورت دائمی فعال هستند."
                                             isPreview ->
                                                 "این پیش‌نمایش موقت فقط در همین اولین نشست باز است؛ خرید دائمی محسوب نمی‌شود و با بستن برنامه قفل می‌شود."
                                             isDebugOverride ->
                                                 "دسترسی موقت صرفاً از طریق ابزار آزمایشی بیلد Debug فعال است."
                                             else ->
-                                                "پرداخت یک‌باره و دائمی از طریق Google Play Billing • بدون اشتراک ماهانه"
+                                                if (isBazaarStore) {
+                                                    "پرداخت یک‌باره و دائمی از طریق کافه‌بازار • بدون اشتراک ماهانه"
+                                                } else {
+                                                    "پرداخت یک‌باره و دائمی از طریق Google Play Billing • بدون اشتراک ماهانه"
+                                                }
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.88f),
@@ -200,6 +209,11 @@ fun ProUpgradeScreen(
                             }
 
                             if (isPurchased && proStatus.entitlement.orderId.isNotBlank()) {
+                                val orderLabel = if (isPurchasedFromBazaar) {
+                                    "شناسه سفارش کافه‌بازار"
+                                } else {
+                                    "شناسه سفارش گوگل‌پلی"
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -208,7 +222,7 @@ fun ProUpgradeScreen(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text(
-                                        text = "شناسه سفارش گوگل‌پلی: ${proStatus.entitlement.orderId}",
+                                        text = "$orderLabel: ${proStatus.entitlement.orderId}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White,
                                     )
@@ -248,7 +262,11 @@ fun ProUpgradeScreen(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Text(
-                                            text = "برای فعال‌سازی خرید واقعی Google Play، شناسه محصول دائمی (KARBAN_PLAY_PRO_PRODUCT_ID) باید در Google Play Console تعریف و در پیکربندی بیلد تنظیم شود.",
+                                            text = if (isBazaarStore) {
+                                                "برای فعال‌سازی خرید واقعی کافه‌بازار، کلید عمومی RSA برنامه (KARBAN_BAZAAR_RSA_PUBLIC_KEY) باید در پیکربندی بیلد تنظیم شود."
+                                            } else {
+                                                "برای فعال‌سازی خرید واقعی Google Play، شناسه محصول دائمی (KARBAN_PLAY_PRO_PRODUCT_ID) باید در Google Play Console تعریف و در پیکربندی بیلد تنظیم شود."
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.onSecondaryContainer,
                                         )
@@ -274,7 +292,7 @@ fun ProUpgradeScreen(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Text(
-                                            text = "تراکنش در وضعیت انتظار تایید (Pending) است؛ نسخه حرفه‌ای تنها پس از تایید نهایی Google Play فعال می‌شود.",
+                                            text = "تراکنش در وضعیت انتظار تایید (Pending) است؛ نسخه حرفه‌ای تنها پس از تایید نهایی $activeStoreName فعال می‌شود.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.onSurface,
                                         )
@@ -338,9 +356,9 @@ fun ProUpgradeScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (billingState.isBusy) {
-                                            "در حال ارتباط با Google Play..."
+                                            "در حال ارتباط با $activeStoreName..."
                                         } else {
-                                            "خرید دائمی از Google Play$priceSuffix"
+                                            "خرید دائمی از $activeStoreName$priceSuffix"
                                         },
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -365,7 +383,11 @@ fun ProUpgradeScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "بررسی و بازیابی خرید گوگل‌پلی",
+                                    text = if (isBazaarStore) {
+                                        "بررسی و بازیابی خرید کافه‌بازار"
+                                    } else {
+                                        "بررسی و بازیابی خرید گوگل‌پلی"
+                                    },
                                     color = colors.primary,
                                     fontWeight = FontWeight.SemiBold,
                                 )

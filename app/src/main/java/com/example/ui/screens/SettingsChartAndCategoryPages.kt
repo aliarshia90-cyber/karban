@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.billing.BillingStore
 import com.example.domain.model.ChartBarStyle
 import com.example.domain.model.ChartColorPalette
 import com.example.domain.model.ChartHeightMode
@@ -65,7 +66,7 @@ enum class SettingsCategory(
 ) {
     ACCOUNT_PRO(
         titleFa = "حساب کاربری و نسخه حرفه‌ای",
-        subtitleFa = "وضعیت خرید گوگل‌پلی، پیش‌نمایش و معرفی برنامه",
+        subtitleFa = "وضعیت خرید نسخه حرفه‌ای، پیش‌نمایش و معرفی برنامه",
         icon = Icons.Filled.WorkspacePremium,
     ),
     APPEARANCE_THEMES(
@@ -361,7 +362,7 @@ fun DebugDeveloperProSection(
 
             SettingsSwitchRow(
                 title = "باز کردن موقت امکانات Pro (Debug Override)",
-                subtitle = "مستقل از خرید Google Play و پیش‌نمایش یک‌بارمصرف",
+                subtitle = "مستقل از خرید فروشگاه و پیش‌نمایش یک‌بارمصرف",
                 checked = proStatus.isDebugOverrideActive,
                 testTag = "switch_debug_pro_override",
                 onCheckedChange = onSetDebugProOverride,
@@ -370,6 +371,7 @@ fun DebugDeveloperProSection(
             HorizontalDivider(color = colors.outlineVariant)
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val storeLabel = if (BillingStore.fromConfig() == BillingStore.CAFE_BAZAAR) "کافه‌بازار" else "Google Play"
                 Text(
                     text = "وضعیت فنی دسترسی Pro:",
                     style = MaterialTheme.typography.labelLarge,
@@ -377,7 +379,7 @@ fun DebugDeveloperProSection(
                     color = colors.onSurface,
                 )
                 Text(
-                    text = "• خرید Google Play: ${if (proStatus.hasPurchasedPro) "تاییدشده" else "خیر"}",
+                    text = "• خرید $storeLabel: ${if (proStatus.hasPurchasedPro) "تاییدشده" else "خیر"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )

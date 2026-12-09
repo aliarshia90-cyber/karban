@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.billing.BillingStore
 import com.example.domain.jalali.JALALI_WEEKDAY_SHORT_NAMES
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.APP_VERSION_CODE
@@ -1044,8 +1045,11 @@ fun UpdateAndProStatusSection(
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
     val isProUnlocked = proStatus.isProAccessible
+    val isBazaarStore = BillingStore.fromConfig() == BillingStore.CAFE_BAZAAR
     val titleText = when (proStatus.accessSource) {
-        ProAccessSource.PLAY_BILLING_PURCHASE -> "نسخه حرفه‌ای دائمی کاربان فعال است"
+        ProAccessSource.PLAY_BILLING_PURCHASE,
+        ProAccessSource.BAZAAR_BILLING_PURCHASE,
+        -> "نسخه حرفه‌ای دائمی کاربان فعال است"
         ProAccessSource.ONE_TIME_PREVIEW -> "پیش‌نمایش یک‌بارمصرف نسخه حرفه‌ای فعال است"
         ProAccessSource.DEBUG_OVERRIDE -> "دسترسی آزمایشی نسخه حرفه‌ای (Debug)"
         ProAccessSource.NONE -> "ارتقا به کاربان حرفه‌ای (Pro)"
@@ -1053,12 +1057,18 @@ fun UpdateAndProStatusSection(
     val subtitleText = when (proStatus.accessSource) {
         ProAccessSource.PLAY_BILLING_PURCHASE ->
             "تمامی ۱۴ قابلیت پیشرفته کاربان از جمله پوسته‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید گوگل‌پلی فعال هستند."
+        ProAccessSource.BAZAAR_BILLING_PURCHASE ->
+            "تمامی ۱۴ قابلیت پیشرفته کاربان از جمله پوسته‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید کافه‌بازار فعال هستند."
         ProAccessSource.ONE_TIME_PREVIEW ->
             "در حال آزمایش موقت تمام قابلیت‌های حرفه‌ای در اولین اجرا هستید. این پیش‌نمایش موقت است و خرید دائمی محسوب نمی‌شود."
         ProAccessSource.DEBUG_OVERRIDE ->
             "تست تمام امکانات حرفه‌ای از طریق گزینه توسعه‌دهنده (فقط در بیلد Debug) فعال است."
         ProAccessSource.NONE ->
-            "با پرداخت یک‌باره و دائمی از طریق Google Play Billing، تمام ۱۴ قابلیت پیشرفته کاربان برای همیشه باز می‌شوند."
+            if (isBazaarStore) {
+                "با پرداخت یک‌باره و دائمی از طریق کافه‌بازار، تمام ۱۴ قابلیت پیشرفته کاربان برای همیشه باز می‌شوند."
+            } else {
+                "با پرداخت یک‌باره و دائمی از طریق Google Play Billing، تمام ۱۴ قابلیت پیشرفته کاربان برای همیشه باز می‌شوند."
+            }
     }
     Surface(
         color = colors.surface,
@@ -1114,9 +1124,11 @@ fun UpdateAndProStatusSection(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = when (proStatus.accessSource) {
-                        ProAccessSource.PLAY_BILLING_PURCHASE -> "مدیریت وضعیت نسخه حرفه‌ای"
+                        ProAccessSource.PLAY_BILLING_PURCHASE,
+                        ProAccessSource.BAZAAR_BILLING_PURCHASE,
+                        -> "مدیریت وضعیت نسخه حرفه‌ای"
                         ProAccessSource.ONE_TIME_PREVIEW -> "خرید دائمی یا مشاهده جزئیات پیش‌نمایش"
-                        ProAccessSource.DEBUG_OVERRIDE -> "مدیریت خرید گوگل‌پلی (Pro)"
+                        ProAccessSource.DEBUG_OVERRIDE -> "مدیریت خرید نسخه حرفه‌ای (Pro)"
                         ProAccessSource.NONE -> "مشاهده و خرید نسخه حرفه‌ای"
                     },
                     fontWeight = FontWeight.Bold,

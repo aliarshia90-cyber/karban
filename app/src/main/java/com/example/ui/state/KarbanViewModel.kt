@@ -10,7 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.audio.KarbanAudioManager
 import com.example.billing.BillingManager
-import com.example.billing.PlayBillingUiState
+import com.example.billing.BillingStore
+import com.example.billing.BillingUiState
 import com.example.data.export.BackupAndExportManager
 import com.example.data.export.KarbanBackupPayload
 import com.example.data.export.KarbanImportPreview
@@ -192,11 +193,11 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
             _isOneTimePreviewActive.value = false
         },
         getCurrentEntitlement = { proEntitlement.value },
-        onPlayEntitlementRevoked = {
+        onEntitlementRevoked = {
             repository.clearProEntitlement()
         },
     )
-    val billingUiState: StateFlow<PlayBillingUiState> = billingManager.uiState
+    val billingUiState: StateFlow<BillingUiState> = billingManager.uiState
 
     private val _availableUpdate = MutableStateFlow<RemoteUpdateInfo?>(null)
     val availableUpdate: StateFlow<RemoteUpdateInfo?> = _availableUpdate.asStateFlow()
@@ -819,7 +820,8 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     fun purchasePro(activity: Activity?) {
         if (activity == null) {
-            showSnackbar("امکان باز کردن صفحه خرید گوگل‌پلی در این وضعیت وجود ندارد.")
+            val storeName = if (billingManager.store == BillingStore.CAFE_BAZAAR) "کافه‌بازار" else "گوگل‌پلی"
+            showSnackbar("امکان باز کردن صفحه خرید $storeName در این وضعیت وجود ندارد.")
             return
         }
         billingManager.launchPurchase(activity)

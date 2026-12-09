@@ -13,6 +13,7 @@ biometric = "1.1.0"
 kotlinxSerializationJson = "1.8.1"
 junit = "4.13.2"
 billing = "8.0.0"
+poolakey = "2.3.0"
 robolectric = "4.14.1"
 androidxTestCore = "1.6.1"
 
@@ -39,6 +40,7 @@ androidx-biometric = { group = "androidx.biometric", name = "biometric", version
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 play-billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "billing" }
+poolakey = { group = "com.github.cafebazaar.Poolakey", name = "poolakey", version.ref = "poolakey" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 androidx-test-core-ktx = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
 

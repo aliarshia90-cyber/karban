@@ -154,15 +154,140 @@ class BillingAndProUnitTest {
         assertTrue(debug.isProAccessible)
         assertEquals(ProAccessSource.DEBUG_OVERRIDE, debug.accessSource)
 
-        val purchased = ProAccessStatus(
+        val playPurchased = ProAccessStatus(
             hasPurchasedPro = true,
             isOneTimePreviewActive = false,
             isDebugOverrideActive = false,
             isPreviewConsumed = true,
-            entitlement = ProEntitlement(isProUnlocked = true),
+            entitlement = ProEntitlement(
+                isProUnlocked = true,
+                source = PlayPurchaseEvaluator.SOURCE_GOOGLE_PLAY,
+            ),
         )
-        assertTrue(purchased.isProAccessible)
-        assertEquals(ProAccessSource.PLAY_BILLING_PURCHASE, purchased.accessSource)
+        assertTrue(playPurchased.isProAccessible)
+        assertEquals(ProAccessSource.PLAY_BILLING_PURCHASE, playPurchased.accessSource)
+
+        val bazaarPurchased = ProAccessStatus(
+            hasPurchasedPro = true,
+            isOneTimePreviewActive = false,
+            isDebugOverrideActive = false,
+            isPreviewConsumed = true,
+            entitlement = ProEntitlement(
+                isProUnlocked = true,
+                source = com.example.billing.BazaarPurchaseEvaluator.SOURCE_CAFE_BAZAAR,
+            ),
+        )
+        assertTrue(bazaarPurchased.isProAccessible)
+        assertEquals(ProAccessSource.BAZAAR_BILLING_PURCHASE, bazaarPurchased.accessSource)
+    }
+
+    @Test
+    fun bazaarPurchaseEvaluatorVerifiesRsaSignatureAndRejectsInvalidOrNonPurchasedStates() {
+        val keyPairGen = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+        val keyPair = keyPairGen.generateKeyPair()
+        val publicKeyBase64 = java.util.Base64.getEncoder().encodeToString(keyPair.public.encoded)
+
+        fun signPayload(json: String): String {
+            val sig = java.security.Signature.getInstance("SHA1withRSA")
+            sig.initSign(keyPair.private)
+            sig.update(json.toByteArray(Charsets.UTF_8))
+            return java.util.Base64.getEncoder().encodeToString(sig.sign())
+        }
+
+        val validJson = """{"orderId":"BZ-1001","productId":"karban_pro_lifetime","purchaseToken":"bz-tok-1001","purchaseState":0}"""
+        val validSig = signPayload(validJson)
+
+        val verified = com.example.billing.BazaarPurchaseEvaluator.evaluatePurchase(
+            expectedProductId = "karban_pro_lifetime",
+            rsaPublicKey = publicKeyBase64,
+            record = com.example.billing.BazaarPurchaseRecord(
+                productId = "karban_pro_lifetime",
+                orderId = "BZ-1001",
+                purchaseToken = "bz-tok-1001",
+                purchaseTimeMillis = 1_750_000_000_000L,
+                purchaseState = com.example.billing.BazaarPurchaseStatus.PURCHASED,
+                originalJson = validJson,
+                dataSignature = validSig,
+            ),
+        )
+        assertTrue(verified is com.example.billing.BazaarPurchaseEvaluation.Verified)
+        verified as com.example.billing.BazaarPurchaseEvaluation.Verified
+        assertTrue(ProEntitlementVerifier.isEntitlementValid(verified.entitlement))
+        assertEquals("karban_pro_lifetime", verified.entitlement.productId)
+        assertEquals(com.example.billing.BazaarPurchaseEvaluator.SOURCE_CAFE_BAZAAR, verified.entitlement.source)
+
+        val pending = com.example.billing.BazaarPurchaseEvaluator.evaluatePurchase(
+            expectedProductId = "karban_pro_lifetime",
+            rsaPublicKey = publicKeyBase64,
+            record = com.example.billing.BazaarPurchaseRecord(
+                productId = "karban_pro_lifetime",
+                orderId = "BZ-1002",
+                purchaseToken = "bz-tok-pending",
+                purchaseTimeMillis = 1_750_000_000_000L,
+                purchaseState = com.example.billing.BazaarPurchaseStatus.PENDING,
+                originalJson = validJson,
+                dataSignature = validSig,
+            ),
+        )
+        assertEquals(com.example.billing.BazaarPurchaseEvaluation.Pending, pending)
+
+        val canceled = com.example.billing.BazaarPurchaseEvaluator.evaluatePurchase(
+            expectedProductId = "karban_pro_lifetime",
+            rsaPublicKey = publicKeyBase64,
+            record = com.example.billing.BazaarPurchaseRecord(
+                productId = "karban_pro_lifetime",
+                orderId = "",
+                purchaseToken = "",
+                purchaseTimeMillis = 1_750_000_000_000L,
+                purchaseState = com.example.billing.BazaarPurchaseStatus.CANCELED,
+            ),
+        )
+        assertEquals(com.example.billing.BazaarPurchaseEvaluation.Canceled, canceled)
+
+        val wrongProduct = com.example.billing.BazaarPurchaseEvaluator.evaluatePurchase(
+            expectedProductId = "karban_pro_lifetime",
+            rsaPublicKey = publicKeyBase64,
+            record = com.example.billing.BazaarPurchaseRecord(
+                productId = "wrong_product_id",
+                orderId = "BZ-1003",
+                purchaseToken = "bz-tok-wrong",
+                purchaseTimeMillis = 1_750_000_000_000L,
+                purchaseState = com.example.billing.BazaarPurchaseStatus.PURCHASED,
+                originalJson = validJson,
+                dataSignature = validSig,
+            ),
+        )
+        assertEquals(com.example.billing.BazaarPurchaseEvaluation.WrongProductOrIgnored, wrongProduct)
+
+        val tamperedSig = com.example.billing.BazaarPurchaseEvaluator.evaluatePurchase(
+            expectedProductId = "karban_pro_lifetime",
+            rsaPublicKey = publicKeyBase64,
+            record = com.example.billing.BazaarPurchaseRecord(
+                productId = "karban_pro_lifetime",
+                orderId = "BZ-1001",
+                purchaseToken = "bz-tok-1001",
+                purchaseTimeMillis = 1_750_000_000_000L,
+                purchaseState = com.example.billing.BazaarPurchaseStatus.PURCHASED,
+                originalJson = validJson.replace("BZ-1001", "BZ-9999"),
+                dataSignature = validSig,
+            ),
+        )
+        assertEquals(com.example.billing.BazaarPurchaseEvaluation.FailedVerification, tamperedSig)
+
+        val missingSig = com.example.billing.BazaarPurchaseEvaluator.evaluatePurchase(
+            expectedProductId = "karban_pro_lifetime",
+            rsaPublicKey = publicKeyBase64,
+            record = com.example.billing.BazaarPurchaseRecord(
+                productId = "karban_pro_lifetime",
+                orderId = "BZ-1001",
+                purchaseToken = "bz-tok-1001",
+                purchaseTimeMillis = 1_750_000_000_000L,
+                purchaseState = com.example.billing.BazaarPurchaseStatus.PURCHASED,
+                originalJson = validJson,
+                dataSignature = "",
+            ),
+        )
+        assertEquals(com.example.billing.BazaarPurchaseEvaluation.FailedVerification, missingSig)
     }
 
     @Test

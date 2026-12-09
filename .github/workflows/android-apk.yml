@@ -58,8 +58,12 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      # ساخت نسخه آزمایشی
+      # ساخت نسخه آزمایشی (کافه‌بازار)
       - name: Build Debug APK
+        env:
+          KARBAN_BILLING_STORE: bazaar
+          KARBAN_BAZAAR_PRO_PRODUCT_ID: karban_pro_lifetime
+          KARBAN_BAZAAR_RSA_PUBLIC_KEY: ${{ secrets.KARBAN_BAZAAR_RSA_PUBLIC_KEY }}
         run: ./gradlew --no-daemon --stacktrace --console=plain assembleDebug
 
       - name: Upload Debug APK
@@ -95,35 +99,68 @@ jobs:
             -storepass "$KARBAN_KEYSTORE_PASSWORD" \
             -alias "$KARBAN_KEY_ALIAS" >/dev/null
 
-      # ساخت نسخه نهایی امضاشده
-      - name: Build signed Release APK
+      # ساخت نسخه نهایی امضاشده کافه‌بازار
+      - name: Build signed Bazaar Release APK
         env:
+          KARBAN_BILLING_STORE: bazaar
+          KARBAN_BAZAAR_PRO_PRODUCT_ID: karban_pro_lifetime
+          KARBAN_BAZAAR_RSA_PUBLIC_KEY: ${{ secrets.KARBAN_BAZAAR_RSA_PUBLIC_KEY }}
           KARBAN_KEYSTORE_FILE: ${{ runner.temp }}/karban-release.jks
           KARBAN_KEYSTORE_PASSWORD: ${{ secrets.KARBAN_KEYSTORE_PASSWORD }}
           KARBAN_KEY_ALIAS: ${{ secrets.KARBAN_KEY_ALIAS }}
           KARBAN_KEY_PASSWORD: ${{ secrets.KARBAN_KEY_PASSWORD }}
         run: |
-          ./gradlew --no-daemon --stacktrace --console=plain assembleRelease
-
-      - name: Verify Release APK signature
-        run: |
           set -euo pipefail
+          test -n "$KARBAN_BAZAAR_RSA_PUBLIC_KEY"
+          ./gradlew --no-daemon --stacktrace --console=plain assembleRelease
 
           APK="app/build/outputs/apk/release/app-release.apk"
           test -f "$APK"
 
           APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" \
             -name apksigner -type f | sort -V | tail -n 1)
-
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose "$APK"
-          ls -lh "$APK"
 
-      - name: Upload signed Release APK
+          cp "$APK" "$RUNNER_TEMP/karban-bazaar-release.apk"
+          ls -lh "$RUNNER_TEMP/karban-bazaar-release.apk"
+
+      - name: Upload signed Bazaar Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Karban-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          name: Karban-Bazaar-Release-APK
+          path: ${{ runner.temp }}/karban-bazaar-release.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      # ساخت نسخه نهایی امضاشده Google Play
+      - name: Build signed Google Play Release APK
+        env:
+          KARBAN_BILLING_STORE: play
+          KARBAN_KEYSTORE_FILE: ${{ runner.temp }}/karban-release.jks
+          KARBAN_KEYSTORE_PASSWORD: ${{ secrets.KARBAN_KEYSTORE_PASSWORD }}
+          KARBAN_KEY_ALIAS: ${{ secrets.KARBAN_KEY_ALIAS }}
+          KARBAN_KEY_PASSWORD: ${{ secrets.KARBAN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace --console=plain assembleRelease
+
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" \
+            -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK"
+
+          cp "$APK" "$RUNNER_TEMP/karban-play-release.apk"
+          ls -lh "$RUNNER_TEMP/karban-play-release.apk"
+
+      - name: Upload signed Google Play Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karban-Play-Release-APK
+          path: ${{ runner.temp }}/karban-play-release.apk
           retention-days: 30
           if-no-files-found: error
 

@@ -24,6 +24,10 @@ private fun fnvDigestHex(payload: String): String {
 }
 
 object ProEntitlementVerifier {
+    const val SOURCE_GOOGLE_PLAY = "google_play"
+    const val SOURCE_CAFE_BAZAAR = "bazaar"
+    val SUPPORTED_SOURCES: Set<String> = setOf(SOURCE_GOOGLE_PLAY, SOURCE_CAFE_BAZAAR)
+
     fun computeDigest(
         productId: String,
         orderId: String,
@@ -44,6 +48,7 @@ object ProEntitlementVerifier {
 
     fun isEntitlementValid(entitlement: ProEntitlement): Boolean {
         if (!entitlement.isProUnlocked) return false
+        if (entitlement.source !in SUPPORTED_SOURCES) return false
         if (entitlement.productId.isBlank() || entitlement.purchaseToken.isBlank()) return false
         if (entitlement.verificationDigest.isBlank()) return false
         val expected = computeDigest(

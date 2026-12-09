@@ -17,34 +17,58 @@ android {
         versionCode = 5
         versionName = "1.3.0"
 
-        val playProProductId =
-            (project.findProperty("KARBAN_PLAY_PRO_PRODUCT_ID") as? String)
-                ?.trim() ?: ""
+        fun readBuildOption(name: String, defaultValue: String = ""): String {
+            val fromProp = (project.findProperty(name) as? String)?.trim()?.ifEmpty { null }
+            val fromEnv = System.getenv(name)?.trim()?.ifEmpty { null }
+            return fromProp ?: fromEnv ?: defaultValue
+        }
 
-        val updateJsonUrl =
-            (project.findProperty("KARBAN_UPDATE_JSON_URL") as? String)
-                ?.trim()
-                ?.ifEmpty { null }
-                ?: "https://raw.githubusercontent.com/aliarshia90-cyber/karban/main/update.json"
+        fun escapeBuildConfigString(value: String): String =
+            value
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\r", "")
+                .replace("\n", "\\n")
 
-        val bazaarAppUrl =
-            (project.findProperty("KARBAN_BAZAAR_APP_URL") as? String)
-                ?.trim() ?: ""
+        val billingStore = readBuildOption("KARBAN_BILLING_STORE", "bazaar").lowercase()
+        val playProProductId = readBuildOption("KARBAN_PLAY_PRO_PRODUCT_ID")
+        val bazaarProProductId = readBuildOption("KARBAN_BAZAAR_PRO_PRODUCT_ID", "karban_pro_lifetime")
+        val bazaarRsaPublicKey = readBuildOption("KARBAN_BAZAAR_RSA_PUBLIC_KEY")
+        val updateJsonUrl = readBuildOption(
+            "KARBAN_UPDATE_JSON_URL",
+            "https://raw.githubusercontent.com/aliarshia90-cyber/karban/main/update.json",
+        )
+        val bazaarAppUrl = readBuildOption("KARBAN_BAZAAR_APP_URL")
 
         buildConfigField(
             "String",
+            "KARBAN_BILLING_STORE",
+            "\"${escapeBuildConfigString(billingStore)}\""
+        )
+        buildConfigField(
+            "String",
             "KARBAN_PLAY_PRO_PRODUCT_ID",
-            "\"$playProProductId\""
+            "\"${escapeBuildConfigString(playProProductId)}\""
+        )
+        buildConfigField(
+            "String",
+            "KARBAN_BAZAAR_PRO_PRODUCT_ID",
+            "\"${escapeBuildConfigString(bazaarProProductId)}\""
+        )
+        buildConfigField(
+            "String",
+            "KARBAN_BAZAAR_RSA_PUBLIC_KEY",
+            "\"${escapeBuildConfigString(bazaarRsaPublicKey)}\""
         )
         buildConfigField(
             "String",
             "KARBAN_UPDATE_JSON_URL",
-            "\"$updateJsonUrl\""
+            "\"${escapeBuildConfigString(updateJsonUrl)}\""
         )
         buildConfigField(
             "String",
             "KARBAN_BAZAAR_APP_URL",
-            "\"$bazaarAppUrl\""
+            "\"${escapeBuildConfigString(bazaarAppUrl)}\""
         )
     }
 
@@ -133,6 +157,7 @@ dependencies {
     implementation(libs.androidx.biometric)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.play.billing.ktx)
+    implementation(libs.poolakey)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

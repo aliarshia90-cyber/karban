@@ -121,6 +121,7 @@ enum class ProAccessSource {
     NONE,
     ONE_TIME_PREVIEW,
     PLAY_BILLING_PURCHASE,
+    BAZAAR_BILLING_PURCHASE,
     DEBUG_OVERRIDE,
 }
 
@@ -136,7 +137,10 @@ data class ProAccessStatus(
 
     val accessSource: ProAccessSource
         get() = when {
-            hasPurchasedPro -> ProAccessSource.PLAY_BILLING_PURCHASE
+            hasPurchasedPro -> when (entitlement.source) {
+                "bazaar", "cafe_bazaar" -> ProAccessSource.BAZAAR_BILLING_PURCHASE
+                else -> ProAccessSource.PLAY_BILLING_PURCHASE
+            }
             isDebugOverrideActive -> ProAccessSource.DEBUG_OVERRIDE
             isOneTimePreviewActive -> ProAccessSource.ONE_TIME_PREVIEW
             else -> ProAccessSource.NONE
