@@ -29,8 +29,10 @@ import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.ThemeMode
 import com.example.domain.pro.ProEntitlementVerifier
+import com.example.billing.BazaarRsaSignatureVerifier
 import com.example.ui.screens.ProUpgradeScreen
 import com.example.ui.theme.KarbanTheme
+import ir.cafebazaar.poolakey.exception.BazaarNotFoundException
 import ir.cafebazaar.poolakey.exception.PurchaseHijackedException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -499,5 +501,69 @@ class BazaarBillingRobolectricTest {
         assertTrue(status.isProAccessible)
         assertEquals(ProAccessSource.BAZAAR_BILLING_PURCHASE, status.accessSource)
         assertEquals("BZ-PERSIST-99", status.entitlement.orderId)
+    }
+
+    @Test
+    fun buildMetadataMatchesReleaseVersionAndBazaarProductConfiguration() {
+        assertEquals("com.aistudio.karban.hrxmpq", BuildConfig.APPLICATION_ID)
+        assertEquals(7, BuildConfig.VERSION_CODE)
+        assertEquals("1.3.2", BuildConfig.VERSION_NAME)
+        assertEquals("karban_pro_lifetime", BuildConfig.KARBAN_BAZAAR_PRO_PRODUCT_ID)
+        assertEquals("bazaar", BuildConfig.KARBAN_BILLING_STORE)
+    }
+
+    @Test
+    fun pemFormattedRsaKeyNormalizesCleanlyAndConnectionFailureShowsErrorWithoutUnlocking() = runBlocking {
+        val pemWrappedKey = "-----BEGIN PUBLIC KEY-----\n${publicKeyBase64.chunked(32).joinToString("\n")}\n-----END PUBLIC KEY-----"
+        var capturedKey: String? = null
+        val failingClient = object : BazaarSdkClient {
+            override val isConnected: Boolean = false
+            override fun connect(
+                onConnected: () -> Unit,
+                onConnectionFailed: (Throwable) -> Unit,
+                onDisconnected: () -> Unit,
+            ) {
+                onConnectionFailed(BazaarNotFoundException())
+            }
+            override fun queryProductDetails(productId: String, onSuccess: (List<BazaarProductInfo>) -> Unit, onFailed: (Throwable) -> Unit) = Unit
+            override fun queryPurchasedProducts(onSuccess: (List<BazaarPurchaseRecord>) -> Unit, onFailed: (Throwable) -> Unit) = Unit
+            override fun launchPurchase(
+                activity: Activity,
+                productId: String,
+                payload: String,
+                onFlowBegan: () -> Unit,
+                onFailedToBeginFlow: (Throwable) -> Unit,
+                onPurchaseSucceed: (BazaarPurchaseRecord) -> Unit,
+                onPurchaseCanceled: () -> Unit,
+                onPurchaseFailed: (Throwable) -> Unit,
+            ) = Unit
+            override fun disconnect() = Unit
+        }
+        val repo = AttendanceRepository(app())
+        val provider = BazaarBillingProvider(
+            context = app(),
+            scope = testScope,
+            onVerifiedEntitlement = { repo.saveProEntitlement(it) },
+            getCurrentEntitlement = { runBlocking { repo.getProEntitlement() } },
+            onBazaarEntitlementRevoked = { repo.clearProEntitlement() },
+            configuredProductId = BazaarPurchaseEvaluator.DEFAULT_PRO_PRODUCT_ID,
+            rsaPublicKey = pemWrappedKey,
+            sdkClientFactory = { key ->
+                capturedKey = key
+                failingClient
+            },
+        )
+        assertTrue(provider.isConfigured)
+        assertEquals(BazaarRsaSignatureVerifier.normalizePublicKey(pemWrappedKey), capturedKey)
+        assertEquals(publicKeyBase64, capturedKey)
+
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        provider.launchPurchase(activity)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(provider.uiState.value.isConnected)
+        assertFalse(provider.uiState.value.isBusy)
+        assertFalse(ProEntitlementVerifier.isEntitlementValid(repo.getProEntitlement()))
+        assertTrue(provider.uiState.value.errorMessage?.contains("کافه‌بازار") == true)
     }
 }

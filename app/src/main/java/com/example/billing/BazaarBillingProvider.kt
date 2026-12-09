@@ -74,7 +74,7 @@ object BazaarRsaSignatureVerifier {
     private const val SIGNATURE_ALGORITHM = "SHA1withRSA"
 
     fun isPublicKeyValidFormat(base64PublicKey: String): Boolean {
-        val cleaned = cleanBase64Key(base64PublicKey)
+        val cleaned = normalizePublicKey(base64PublicKey)
         if (cleaned.isEmpty()) return false
         return runCatching {
             val encoded = Base64.getDecoder().decode(cleaned)
@@ -89,7 +89,7 @@ object BazaarRsaSignatureVerifier {
         signedData: String,
         signatureBase64: String,
     ): Boolean {
-        val cleanedKey = cleanBase64Key(base64PublicKey)
+        val cleanedKey = normalizePublicKey(base64PublicKey)
         val cleanedSignature = signatureBase64.trim().replace("\n", "").replace("\r", "")
         if (cleanedKey.isEmpty() || signedData.isBlank() || cleanedSignature.isEmpty()) {
             return false
@@ -106,7 +106,7 @@ object BazaarRsaSignatureVerifier {
         }.getOrDefault(false)
     }
 
-    private fun cleanBase64Key(raw: String): String = raw
+    fun normalizePublicKey(raw: String): String = raw
         .replace("-----BEGIN PUBLIC KEY-----", "")
         .replace("-----END PUBLIC KEY-----", "")
         .replace("\\n", "")
@@ -349,9 +349,10 @@ class BazaarBillingProvider(
 ) : BillingProvider {
 
     private val appContext = context.applicationContext
+    private val normalizedRsaPublicKey: String = BazaarRsaSignatureVerifier.normalizePublicKey(rsaPublicKey)
     override val store: BillingStore = BillingStore.CAFE_BAZAAR
     override val isConfigured: Boolean =
-        configuredProductId.isNotEmpty() && BazaarRsaSignatureVerifier.isPublicKeyValidFormat(rsaPublicKey)
+        configuredProductId.isNotEmpty() && BazaarRsaSignatureVerifier.isPublicKeyValidFormat(normalizedRsaPublicKey)
 
     private val _uiState = MutableStateFlow(
         BillingUiState(
@@ -365,8 +366,17 @@ class BazaarBillingProvider(
     @Volatile
     private var launchActivityAfterReady: Activity? = null
 
+    @Volatile
+    private var isConnecting: Boolean = false
+
+    @Volatile
+    private var pendingRestoreAfterConnect: Boolean = false
+
+    @Volatile
+    private var isPurchaseFlowActive: Boolean = false
+
     private val sdkClient: BazaarSdkClient? = if (isConfigured) {
-        sdkClientFactory?.invoke(rsaPublicKey) ?: PoolakeySdkClient(appContext, rsaPublicKey)
+        sdkClientFactory?.invoke(normalizedRsaPublicKey) ?: PoolakeySdkClient(appContext, normalizedRsaPublicKey)
     } else {
         null
     }
@@ -453,6 +463,9 @@ class BazaarBillingProvider(
     }
 
     override fun release() {
+        isConnecting = false
+        isPurchaseFlowActive = false
+        pendingRestoreAfterConnect = false
         launchActivityAfterReady = null
         sdkClient?.disconnect()
     }
@@ -461,19 +474,38 @@ class BazaarBillingProvider(
         client: BazaarSdkClient,
         userInitiatedRestore: Boolean,
     ) {
+        if (userInitiatedRestore) {
+            pendingRestoreAfterConnect = true
+        }
+        if (isConnecting) {
+            return
+        }
+        isConnecting = true
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         client.connect(
             onConnected = {
+                isConnecting = false
+                val shouldNotifyRestore = pendingRestoreAfterConnect || userInitiatedRestore
+                pendingRestoreAfterConnect = false
                 _uiState.update { it.copy(isConnected = true) }
-                queryProductDetailsInternal(client)
-                queryPurchasesInternal(client, userInitiatedRestore = userInitiatedRestore)
+
                 val pendingAct = launchActivityAfterReady
                 launchActivityAfterReady = null
-                if (pendingAct != null && !pendingAct.isFinishing && !pendingAct.isDestroyed) {
-                    launchPurchaseFlowInternal(client, pendingAct)
+                val readyActivity = pendingAct?.takeIf { !it.isFinishing && !it.isDestroyed }
+                if (readyActivity != null) {
+                    isPurchaseFlowActive = true
+                }
+
+                queryProductDetailsInternal(client)
+                queryPurchasesInternal(client, userInitiatedRestore = shouldNotifyRestore)
+                if (readyActivity != null) {
+                    launchPurchaseFlowInternal(client, readyActivity)
                 }
             },
             onConnectionFailed = { throwable ->
+                isConnecting = false
+                isPurchaseFlowActive = false
+                pendingRestoreAfterConnect = false
                 launchActivityAfterReady = null
                 _uiState.update {
                     it.copy(
@@ -485,6 +517,10 @@ class BazaarBillingProvider(
                 }
             },
             onDisconnected = {
+                isConnecting = false
+                isPurchaseFlowActive = false
+                pendingRestoreAfterConnect = false
+                launchActivityAfterReady = null
                 _uiState.update { it.copy(isConnected = false, isBusy = false) }
             },
         )
@@ -495,29 +531,31 @@ class BazaarBillingProvider(
             productId = configuredProductId,
             onSuccess = { details ->
                 val match = details.firstOrNull { it.sku == configuredProductId }
+                val keepBusy = isPurchaseFlowActive || launchActivityAfterReady != null
                 if (match != null) {
                     _uiState.update {
                         it.copy(
                             isProductAvailable = true,
                             formattedPrice = match.price.takeIf { p -> p.isNotBlank() },
                             productTitle = match.title.takeIf { t -> t.isNotBlank() },
-                            isBusy = if (launchActivityAfterReady == null) false else it.isBusy,
+                            isBusy = if (keepBusy) it.isBusy else false,
                         )
                     }
                 } else {
                     _uiState.update {
                         it.copy(
                             isProductAvailable = false,
-                            isBusy = if (launchActivityAfterReady == null) false else it.isBusy,
+                            isBusy = if (keepBusy) it.isBusy else false,
                         )
                     }
                 }
             },
             onFailed = { _ ->
+                val keepBusy = isPurchaseFlowActive || launchActivityAfterReady != null
                 _uiState.update {
                     it.copy(
                         isProductAvailable = false,
-                        isBusy = if (launchActivityAfterReady == null) false else it.isBusy,
+                        isBusy = if (keepBusy) it.isBusy else false,
                     )
                 }
             },
@@ -529,6 +567,7 @@ class BazaarBillingProvider(
         activity: Activity,
     ) {
         val developerPayload = "karban_${UUID.randomUUID()}"
+        isPurchaseFlowActive = true
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         client.launchPurchase(
             activity = activity,
@@ -538,6 +577,7 @@ class BazaarBillingProvider(
                 _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             },
             onFailedToBeginFlow = { throwable ->
+                isPurchaseFlowActive = false
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -547,9 +587,11 @@ class BazaarBillingProvider(
                 }
             },
             onPurchaseSucceed = { record ->
+                isPurchaseFlowActive = false
                 processPurchases(listOf(record), userInitiatedRestore = false)
             },
             onPurchaseCanceled = {
+                isPurchaseFlowActive = false
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -560,6 +602,7 @@ class BazaarBillingProvider(
                 }
             },
             onPurchaseFailed = { throwable ->
+                isPurchaseFlowActive = false
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -580,20 +623,21 @@ class BazaarBillingProvider(
                 val evaluations = purchases.map { record ->
                     record to BazaarPurchaseEvaluator.evaluatePurchase(
                         expectedProductId = configuredProductId,
-                        rsaPublicKey = rsaPublicKey,
+                        rsaPublicKey = normalizedRsaPublicKey,
                         record = record,
                     )
                 }
                 val hasActiveVerifiedMatch = evaluations.any { (_, eval) ->
                     eval is BazaarPurchaseEvaluation.Verified
                 }
+                val keepBusy = isPurchaseFlowActive || launchActivityAfterReady != null
 
                 if (purchases.isNotEmpty()) {
                     processPurchases(purchases, userInitiatedRestore = userInitiatedRestore)
                 } else {
                     _uiState.update {
                         it.copy(
-                            isBusy = false,
+                            isBusy = if (keepBusy) it.isBusy else false,
                             isPending = false,
                             statusMessage = if (userInitiatedRestore) {
                                 "خرید فعالی برای این حساب کافه‌بازار یافت نشد."
@@ -616,9 +660,10 @@ class BazaarBillingProvider(
                 }
             },
             onFailed = { throwable ->
+                val keepBusy = isPurchaseFlowActive || launchActivityAfterReady != null
                 _uiState.update {
                     it.copy(
-                        isBusy = false,
+                        isBusy = if (keepBusy) it.isBusy else false,
                         errorMessage = if (userInitiatedRestore) {
                             mapBazaarErrorFa(throwable)
                         } else {
@@ -641,7 +686,7 @@ class BazaarBillingProvider(
             when (
                 val eval = BazaarPurchaseEvaluator.evaluatePurchase(
                     expectedProductId = configuredProductId,
-                    rsaPublicKey = rsaPublicKey,
+                    rsaPublicKey = normalizedRsaPublicKey,
                     record = record,
                 )
             ) {
