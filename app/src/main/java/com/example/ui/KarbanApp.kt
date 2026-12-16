@@ -10,6 +10,11 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -646,37 +651,26 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
 
     val canUseBiometric = remember(context) { BiometricLockHelper.canUseBiometric(context) }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (appearance.useGlassBackdrop) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                colors.backdropGradientStart,
-                                colors.backdropGradientMid,
-                                colors.backdropGradientEnd,
-                            ),
-                        ),
-                    )
-                } else {
-                    Modifier.background(colors.background)
-                },
-            ),
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
+
+        com.example.ui.components.KarbanGlassBackdrop(modifier = Modifier.fillMaxSize())
 
         Scaffold(
             containerColor = if (appearance.useGlassBackdrop) Color.Transparent else colors.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = karbanCardColor(colors, appearance),
-                        titleContentColor = colors.onSurface,
-                    ),
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = if (appearance.useGlassBackdrop) {
+                                colors.glassSurfaceTop
+                            } else {
+                                karbanCardColor(colors, appearance)
+                            },
+                            titleContentColor = colors.onSurface,
+                        ),
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -852,12 +846,32 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                         }
                     },
                 )
+                    HorizontalDivider(
+                        color = if (appearance.useGlassBackdrop) {
+                            colors.glassBorderHighlight.copy(alpha = if (colors.isDarkSurface) 0.35f else 0.70f)
+                        } else {
+                            colors.outlineVariant
+                        },
+                    )
+                }
             },
             bottomBar = {
                 if (!useNavRail) {
                     Column {
-                        HorizontalDivider(color = colors.outlineVariant)
-                        NavigationBar(containerColor = karbanCardColor(colors, appearance)) {
+                        HorizontalDivider(
+                            color = if (appearance.useGlassBackdrop) {
+                                colors.glassBorderHighlight.copy(alpha = if (colors.isDarkSurface) 0.42f else 0.78f)
+                            } else {
+                                colors.outlineVariant
+                            },
+                        )
+                        NavigationBar(
+                            containerColor = if (appearance.useGlassBackdrop) {
+                                colors.glassSurfaceTop
+                            } else {
+                                karbanCardColor(colors, appearance)
+                            },
+                        ) {
                             KarbanTab.entries.forEach { tab ->
                                 val selected = currentTab == tab
                                 NavigationBarItem(
@@ -981,7 +995,14 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                         .fillMaxHeight()
                         .background(if (appearance.useGlassBackdrop) Color.Transparent else colors.background),
                 ) {
-                    when (currentTab) {
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(210)) togetherWith fadeOut(animationSpec = tween(140))
+                        },
+                        label = "karban_tab_transition",
+                    ) { activeTab ->
+                    when (activeTab) {
                         KarbanTab.DASHBOARD -> DashboardScreen(
                             uiState = dashboardUiState,
                             proStatus = proAccessStatus,
@@ -1055,6 +1076,9 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             onOpenProUpgrade = {
                                 viewModel.audioManager.playClick()
                                 secondaryRoute = SecondaryRoute.PRO_UPGRADE
+                            },
+                            onUpdateChartStyle = { transform ->
+                                viewModel.updateChartStyle(transform)
                             },
                             onExitAppRequest = {
                                 viewModel.audioManager.playClick()
@@ -1191,6 +1215,9 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                                 viewModel.audioManager.playClick()
                                 secondaryRoute = SecondaryRoute.PRO_UPGRADE
                             },
+                            onUpdateChartStyle = { transform ->
+                                viewModel.updateChartStyle(transform)
+                            },
                             onEditRecord = { record ->
                                 viewModel.audioManager.playClick()
                                 editorSession = EditorSession(
@@ -1256,6 +1283,15 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             },
                             onResetAnnualProfile = { yr ->
                                 viewModel.resetAnnualLegalProfileToDefault(yr)
+                            },
+                            isProUnlocked = isProUnlocked,
+                            chartStyle = settings.chartStyle,
+                            onUpdateChartStyle = { transform ->
+                                viewModel.updateChartStyle(transform)
+                            },
+                            onOpenProUpgrade = {
+                                viewModel.audioManager.playClick()
+                                secondaryRoute = SecondaryRoute.PRO_UPGRADE
                             },
                         )
 
@@ -1424,6 +1460,7 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                             },
                             onDeleteAllData = viewModel::deleteAllData,
                         )
+                    }
                     }
                 }
             }

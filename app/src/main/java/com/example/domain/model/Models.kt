@@ -81,8 +81,8 @@ enum class AppThemeOption(
     val recommendedFont: AppFontOption,
 ) {
     CLASSIC_NAVY_TURQUOISE(
-        titleFa = "کلاسیک کاربان (سرمه‌ای و فیروزه‌ای)",
-        descriptionFa = "پوسته اصلی کاربان با طیف سرمه‌ای و فیروزه‌ای، عمق متعادل و پشتیبانی کامل از حالت روشن و تیره",
+        titleFa = "شیشه‌ای لاکچری کاربان (پیش‌فرض)",
+        descriptionFa = "پوسته پیش‌فرض مدرن با کارت‌های شیشه‌ای نیمه‌شفاف، گرادیانت عمیق سرمه‌ای و فیروزه‌ای، عمق بصری و خوانایی بالا در حالت روشن و تیره",
         requiresPro = false,
         recommendedFont = AppFontOption.MODERN,
     ),
@@ -93,8 +93,8 @@ enum class AppThemeOption(
         recommendedFont = AppFontOption.FORMAL,
     ),
     MODERN_GLASS(
-        titleFa = "شیشه‌ای مدرن (Modern Glass)",
-        descriptionFa = "سطوح نیمه‌شفاف چندلایه با گرادیانت ملایم، حاشیه‌های درخشان و طراحی مدرن",
+        titleFa = "شیشه‌ای شفق (Aurora Glass)",
+        descriptionFa = "سطوح نیمه‌شفاف چندلایه با طیف لاجوردی و بنفش، هاله‌های نوری ملایم و حاشیه‌های درخشان",
         requiresPro = true,
         recommendedFont = AppFontOption.ELEGANT,
     );
@@ -150,8 +150,8 @@ enum class ProFeature(
         "نمای تحلیلی جامع همراه با شاخص‌های عملکرد و مقایسه دوره‌ای",
     ),
     DAILY_WEEKLY_MONTHLY_STATS(
-        "نمودارهای پیشرفته و مقایسه بازه‌ها",
-        "نمودار دایره‌ای، حلقه‌ای، میله‌ای افقی، چندسری و بازه دلخواه جلالی",
+        "نمودارهای سه‌بعدی و تحلیلی پیشرفته",
+        "نمودارهای میله‌ای، دایره‌ای، حلقه‌ای و سطحی سه‌بعدی، راداری، ترکیبی و مقایسه بازه‌ها",
     ),
     ADVANCED_REPORTS(
         "گزارش‌های پیشرفته حضور و غیاب",
@@ -182,8 +182,8 @@ enum class ProFeature(
         "بازگشایی سریع و امن در دستگاه‌های پشتیبانی‌شده",
     ),
     CHART_CUSTOMIZATION(
-        "شخصی‌سازی ظاهر نمودارها",
-        "تغییر سبک میله‌ها، پالت رنگ، خطوط راهنما و ارتفاع نمودارها",
+        "شخصی‌سازی کامل نمودارهای حرفه‌ای",
+        "انتخاب نوع نمودار سه‌بعدی و دوبعدی برای هر بخش، تم نمودار، پالت رنگ و بزرگ‌نمایی",
     ),
 }
 
@@ -302,6 +302,13 @@ enum class ChartHeightMode(val titleFa: String, val heightDp: Int) {
 }
 
 @Serializable
+enum class ChartThemeMode(val titleFa: String) {
+    THEME_MATCH("هماهنگ با پوسته"),
+    LIGHT("نمای روشن"),
+    DARK("نمای تیره"),
+}
+
+@Serializable
 data class ChartStyleSettings(
     val barStyle: ChartBarStyle = ChartBarStyle.ROUNDED,
     val colorPalette: ChartColorPalette = ChartColorPalette.THEME_DEFAULT,
@@ -309,6 +316,12 @@ data class ChartStyleSettings(
     val showLegend: Boolean = true,
     val showOvertimeOverlay: Boolean = true,
     val heightMode: ChartHeightMode = ChartHeightMode.STANDARD,
+    val workTrendChartType: String = "BAR_3D",
+    val breakdownChartType: String = "DONUT_3D",
+    val financialChartType: String = "COMBINED_CHART",
+    val comparisonChartType: String = "RADAR",
+    val enable3DEffects: Boolean = true,
+    val chartThemeMode: ChartThemeMode = ChartThemeMode.THEME_MATCH,
 )
 
 @Serializable

@@ -63,18 +63,26 @@ import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AnnualLegalWageProfile
 import com.example.domain.model.CardCollapseIds
+import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.EarningItemType
 import com.example.domain.model.MonthlyPayrollRecord
 import com.example.domain.model.PayrollCalculationMode
 import com.example.domain.model.PayrollDeductionLine
 import com.example.domain.model.PayrollEarningLine
 import com.example.domain.model.PayrollEmployeeSettings
+import com.example.ui.components.ChartDataPoint
+import com.example.ui.components.ChartTypeSelectorRow
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.KarbanChartPresets
+import com.example.ui.components.KarbanChartType
 import com.example.ui.components.KarbanThemedCardSurface
+import com.example.ui.components.KarbanUnifiedChart
+import com.example.ui.components.ProBadgeChip
 import com.example.ui.state.PayrollUiState
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
+import com.example.ui.theme.karbanNumericTextStyle
 
 @Composable
 fun PayrollScreen(
@@ -93,6 +101,10 @@ fun PayrollScreen(
     onSaveEmployeeSettings: (PayrollEmployeeSettings) -> Unit,
     onSaveAnnualProfile: (AnnualLegalWageProfile) -> Unit,
     onResetAnnualProfile: (Int) -> Unit,
+    isProUnlocked: Boolean = false,
+    chartStyle: ChartStyleSettings = ChartStyleSettings(),
+    onUpdateChartStyle: ((ChartStyleSettings) -> ChartStyleSettings) -> Unit = {},
+    onOpenProUpgrade: () -> Unit = {},
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
@@ -569,6 +581,258 @@ fun PayrollScreen(
                 }
             }
         }
+
+        // 9. Real-Data Financial Visual Charts (Monthly Breakdown + Multi-Month Payroll Trend)
+        item {
+            PayrollVisualAnalyticsCard(
+                activePayroll = active,
+                savedHistory = uiState.savedHistory,
+                monthTitle = monthTitle,
+                currency = currency,
+                isProUnlocked = isProUnlocked,
+                chartStyle = chartStyle,
+                onUpdateChartStyle = onUpdateChartStyle,
+                onOpenProUpgrade = onOpenProUpgrade,
+            )
+        }
+    }
+}
+
+private enum class PayrollChartTab(val labelFa: String) {
+    SLIP_BREAKDOWN("ترکیب فیش ماه"),
+    MONTHLY_HISTORY("مقایسه ماهانه"),
+}
+
+@Composable
+private fun PayrollVisualAnalyticsCard(
+    activePayroll: MonthlyPayrollRecord,
+    savedHistory: List<MonthlyPayrollRecord>,
+    monthTitle: String,
+    currency: String,
+    isProUnlocked: Boolean,
+    chartStyle: ChartStyleSettings,
+    onUpdateChartStyle: ((ChartStyleSettings) -> ChartStyleSettings) -> Unit,
+    onOpenProUpgrade: () -> Unit,
+) {
+    val colors = LocalKarbanColors.current
+    val appearance = LocalKarbanAppearance.current
+    var activeTab by remember { mutableStateOf(PayrollChartTab.SLIP_BREAKDOWN) }
+    val freeTypes = remember { KarbanChartType.entries.filter { !it.requiresPro } }
+
+    val persistedBreakdown = KarbanChartPresets.resolveChartType(
+        chartStyle.breakdownChartType,
+        KarbanChartType.DONUT_3D,
+        KarbanChartPresets.BREAKDOWN_TYPES,
+    )
+    val persistedFinancial = KarbanChartPresets.resolveChartType(
+        chartStyle.financialChartType,
+        KarbanChartType.COMBINED_CHART,
+        KarbanChartPresets.FINANCIAL_TYPES,
+    )
+
+    var breakdownType by remember(isProUnlocked, persistedBreakdown) {
+        mutableStateOf(if (isProUnlocked) persistedBreakdown else KarbanChartType.COMPACT_DONUT)
+    }
+    var historyType by remember(isProUnlocked, persistedFinancial) {
+        mutableStateOf(if (isProUnlocked) persistedFinancial else KarbanChartType.GRADIENT_BAR)
+    }
+
+    val slipBreakdownPoints = remember(activePayroll, currency, colors) {
+        val baseAmt = activePayroll.earnings
+            .filter { it.enabled && it.type == EarningItemType.BASE_SALARY }
+            .sumOf { it.amount }
+        val otAmt = activePayroll.earnings
+            .filter { it.enabled && it.type == EarningItemType.OVERTIME }
+            .sumOf { it.amount }
+        val benefitsAmt = activePayroll.earnings
+            .filter { it.enabled && it.type != EarningItemType.BASE_SALARY && it.type != EarningItemType.OVERTIME }
+            .sumOf { it.amount }
+        val deductionsAmt = activePayroll.totalDeductions
+
+        buildList {
+            if (baseAmt > 0L) {
+                add(
+                    ChartDataPoint(
+                        label = "حقوق پایه",
+                        primaryValue = baseAmt.toFloat(),
+                        valueLabel = SalaryCalculator.formatCurrencyFa(baseAmt, currency),
+                        colorOverride = colors.primary,
+                    ),
+                )
+            }
+            if (otAmt > 0L) {
+                add(
+                    ChartDataPoint(
+                        label = "اضافه‌کاری",
+                        primaryValue = otAmt.toFloat(),
+                        valueLabel = SalaryCalculator.formatCurrencyFa(otAmt, currency),
+                        colorOverride = colors.chartOvertime,
+                    ),
+                )
+            }
+            if (benefitsAmt > 0L) {
+                add(
+                    ChartDataPoint(
+                        label = "مزایا و پاداش",
+                        primaryValue = benefitsAmt.toFloat(),
+                        valueLabel = SalaryCalculator.formatCurrencyFa(benefitsAmt, currency),
+                        colorOverride = colors.chartWork,
+                    ),
+                )
+            }
+            if (deductionsAmt > 0L) {
+                add(
+                    ChartDataPoint(
+                        label = "کسورات",
+                        primaryValue = deductionsAmt.toFloat(),
+                        valueLabel = SalaryCalculator.formatCurrencyFa(deductionsAmt, currency),
+                        colorOverride = colors.error,
+                    ),
+                )
+            }
+        }
+    }
+
+    val historyPoints = remember(savedHistory, currency) {
+        savedHistory
+            .sortedWith(compareBy<MonthlyPayrollRecord> { it.jalaliYear }.thenBy { it.jalaliMonth })
+            .takeLast(8)
+            .map { rec ->
+                val shortMonth = JALALI_MONTH_NAMES[(rec.jalaliMonth - 1).coerceIn(0, 11)]
+                val cur = rec.currencyLabel.ifBlank { currency }
+                ChartDataPoint(
+                    label = shortMonth,
+                    primaryValue = rec.grossEarnings.toFloat(),
+                    secondaryValue = rec.netPay.toFloat(),
+                    valueLabel = "دریافتی: ${SalaryCalculator.formatCurrencyFa(rec.grossEarnings, cur)}",
+                    secondaryLabel = "خالص: ${SalaryCalculator.formatCurrencyFa(rec.netPay, cur)}",
+                )
+            }
+    }
+
+    KarbanThemedCardSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("payroll_analytics_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(appearance.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "تحلیل نموداری حقوق و مزایا",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "متصل به داده‌های واقعی فیش و تاریخچه ماهانه",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                if (isProUnlocked) {
+                    ProBadgeChip("۳بعدی")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PayrollChartTab.entries.forEach { tab ->
+                    val selected = activeTab == tab
+                    Surface(
+                        color = if (selected) colors.primaryContainer else colors.surfaceVariant,
+                        shape = RoundedCornerShape(11.dp),
+                        border = if (selected) BorderStroke(1.dp, colors.primary) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(11.dp))
+                            .clickable { activeTab = tab }
+                            .testTag("payroll_chart_tab_${tab.name.lowercase()}"),
+                    ) {
+                        Text(
+                            text = tab.labelFa,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+
+            if (activeTab == PayrollChartTab.SLIP_BREAKDOWN) {
+                ChartTypeSelectorRow(
+                    selectedType = breakdownType,
+                    availableTypes = if (isProUnlocked) KarbanChartPresets.BREAKDOWN_TYPES else freeTypes,
+                    isProUnlocked = isProUnlocked,
+                    onSelectType = { picked ->
+                        breakdownType = picked
+                        if (isProUnlocked) {
+                            onUpdateChartStyle { it.copy(breakdownChartType = picked.name) }
+                        }
+                    },
+                    onLockedClick = onOpenProUpgrade,
+                    testTagPrefix = "payroll_breakdown_chart_type",
+                )
+                KarbanUnifiedChart(
+                    chartType = breakdownType,
+                    points = slipBreakdownPoints,
+                    primaryLegend = "اجزای حقوق $monthTitle",
+                    primaryColor = colors.chartWork,
+                    secondaryColor = colors.chartOvertime,
+                    chartStyle = chartStyle,
+                    isProUnlocked = isProUnlocked,
+                    centerSummaryTitle = "خالص پرداختی",
+                    centerSummaryValue = SalaryCalculator.formatCurrencyFa(activePayroll.netPay, currency),
+                    chartTitle = "تفکیک حقوق، مزایا و کسورات",
+                    periodLabel = monthTitle,
+                    unitLabel = currency,
+                    emptyMessage = "با فعال‌سازی یا ثبت اقلام دریافتی، نمودار تفکیک فیش ماه نمایش داده می‌شود.",
+                    testTagPrefix = "payroll_breakdown_chart",
+                )
+            } else {
+                ChartTypeSelectorRow(
+                    selectedType = historyType,
+                    availableTypes = if (isProUnlocked) KarbanChartPresets.FINANCIAL_TYPES else freeTypes,
+                    isProUnlocked = isProUnlocked,
+                    onSelectType = { picked ->
+                        historyType = picked
+                        if (isProUnlocked) {
+                            onUpdateChartStyle { it.copy(financialChartType = picked.name) }
+                        }
+                    },
+                    onLockedClick = onOpenProUpgrade,
+                    testTagPrefix = "payroll_history_chart_type",
+                )
+                KarbanUnifiedChart(
+                    chartType = historyType,
+                    points = historyPoints,
+                    primaryLegend = "کل دریافتی",
+                    secondaryLegend = "خالص پرداختی",
+                    primaryColor = colors.primary,
+                    secondaryColor = colors.chartWork,
+                    chartStyle = chartStyle,
+                    isProUnlocked = isProUnlocked,
+                    chartTitle = "روند ماهانه دریافتی و خالص پرداختی",
+                    periodLabel = if (historyPoints.isNotEmpty()) "${PersianFormatters.toPersianDigits(historyPoints.size)} ماه ذخیره‌شده" else monthTitle,
+                    unitLabel = currency,
+                    emptyMessage = "پس از ذخیره فیش ماه‌ها، نمودار مقایسه مالی بین ماه‌ها در اینجا نمایش داده می‌شود.",
+                    testTagPrefix = "payroll_history_chart",
+                )
+            }
+        }
     }
 }
 
@@ -580,16 +844,17 @@ private fun PayrollSummaryKpiCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalKarbanColors.current
-    Surface(
-        color = colors.surface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+    KarbanThemedCardSurface(
+        shapeCorner = 16.dp,
+        borderAccent = accent.copy(alpha = 0.36f),
         modifier = modifier,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Text(
                 text = title,
@@ -600,8 +865,7 @@ private fun PayrollSummaryKpiCard(
             )
             Text(
                 text = amountText,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
+                style = karbanNumericTextStyle(MaterialTheme.typography.labelLarge, FontWeight.ExtraBold),
                 color = accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

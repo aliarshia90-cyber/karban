@@ -37,6 +37,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,12 +54,16 @@ import com.example.domain.model.ChartBarStyle
 import com.example.domain.model.ChartColorPalette
 import com.example.domain.model.ChartHeightMode
 import com.example.domain.model.ChartStyleSettings
+import com.example.domain.model.ChartThemeMode
 import com.example.domain.model.ProAccessStatus
-import com.example.ui.components.ChartBarEntry
+import com.example.ui.components.ChartDataPoint
+import com.example.ui.components.ChartTypeSelectorRow
+import com.example.ui.components.KarbanChartPresets
+import com.example.ui.components.KarbanChartType
 import com.example.ui.components.KarbanThemedCardSurface
+import com.example.ui.components.KarbanUnifiedChart
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProCategoryLockScreenCard
-import com.example.ui.components.WorkTrendBarChart
 import com.example.ui.components.karbanCardColor
 import com.example.ui.components.karbanThemedBorder
 import com.example.ui.theme.LocalKarbanAppearance
@@ -82,8 +90,8 @@ enum class SettingsCategory(
         icon = Icons.Filled.Palette,
     ),
     CHART_CUSTOMIZATION(
-        titleFa = "ظاهر و شخصی‌سازی نمودارها",
-        subtitleFa = "سبک ستون‌ها، پالت نمودار، خطوط راهنما و ارتفاع",
+        titleFa = "نمودارهای سه‌بعدی و شخصی‌سازی",
+        subtitleFa = "انتخاب نوع نمودار سه‌بعدی و دوبعدی، تم نمودار، پالت و ارتفاع",
         icon = Icons.Filled.BarChart,
         requiresPro = true,
     ),
@@ -110,6 +118,13 @@ enum class SettingsCategory(
     ),
 }
 
+private enum class ChartPreviewSection(val labelFa: String) {
+    WORK_TREND("روند کارکرد"),
+    BREAKDOWN("تفکیک سهم"),
+    FINANCIAL("مالی و حقوق"),
+    COMPARISON("مقایسه و رادار"),
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChartCustomizationCategoryContent(
@@ -125,13 +140,13 @@ fun ChartCustomizationCategoryContent(
 
     if (!isProUnlocked) {
         ProCategoryLockScreenCard(
-            title = "شخصی‌سازی ظاهر نمودارها قفل است",
-            description = "با فعال‌سازی نسخه حرفه‌ای می‌توانید سبک ستون‌ها، پالت رنگی اختصاصی نمودارها، خطوط راهنما، راهنمای رنگ و ارتفاع نمودارها را مطابق سلیقه خود تنظیم کنید.",
+            title = "شخصی‌سازی نمودارهای حرفه‌ای قفل است",
+            description = "با فعال‌سازی نسخه حرفه‌ای می‌توانید برای هر بخش بین نمودارهای سه‌بعدی (میله‌ای، دایره‌ای، حلقه‌ای و سطحی) و نمودارهای مدرن دوبعدی (راداری، ترکیبی، خطی نرم، ناحیه‌ای و افقی) انتخاب کرده و ظاهر آن‌ها را شخصی‌سازی کنید.",
             highlights = listOf(
-                "۳ سبک ستون: گرد استاندارد، کپسولی نرم و تیز اداری",
-                "۴ پالت رنگ اختصاصی برای خوانایی بهتر گزارش‌ها",
-                "کنترل نمایش خطوط راهنما، برچسب راهنما و لایه اضافه‌کاری",
-                "تنظیم ارتفاع نمودار برای مشاهده تحلیلی دقیق‌تر",
+                "۴ نمودار سه‌بعدی تعاملی با عمق، سایه و بزرگ‌نمایی",
+                "نمودار راداری، ترکیبی، خطی نرم، ناحیه‌ای گرادیانی و حلقه‌ای چندبخشی",
+                "ذخیره خودکار نوع نمودار هر بخش بدون از دست رفتن اطلاعات",
+                "حالت روشن، تیره یا هماهنگ با پوسته + پالت رنگ اختصاصی",
             ),
             onUpgradeClick = onOpenProUpgrade,
             onBackClick = onBack,
@@ -139,27 +154,254 @@ fun ChartCustomizationCategoryContent(
         return
     }
 
-    val sampleEntries = listOf(
-        ChartBarEntry("هفته ۱", 2150, 140),
-        ChartBarEntry("هفته ۲", 2320, 260),
-        ChartBarEntry("هفته ۳", 1980, 90),
-        ChartBarEntry("هفته ۴", 2400, 310),
+    var previewSection by remember { mutableStateOf(ChartPreviewSection.WORK_TREND) }
+
+    val workTrendType = KarbanChartPresets.resolveChartType(
+        chartStyle.workTrendChartType,
+        KarbanChartType.BAR_3D,
+        KarbanChartPresets.WORK_TREND_TYPES,
+    )
+    val breakdownType = KarbanChartPresets.resolveChartType(
+        chartStyle.breakdownChartType,
+        KarbanChartType.DONUT_3D,
+        KarbanChartPresets.BREAKDOWN_TYPES,
+    )
+    val financialType = KarbanChartPresets.resolveChartType(
+        chartStyle.financialChartType,
+        KarbanChartType.COMBINED_CHART,
+        KarbanChartPresets.FINANCIAL_TYPES,
+    )
+    val comparisonType = KarbanChartPresets.resolveChartType(
+        chartStyle.comparisonChartType,
+        KarbanChartType.RADAR,
+        KarbanChartPresets.COMPARISON_TYPES,
     )
 
+    val previewChartType = when (previewSection) {
+        ChartPreviewSection.WORK_TREND -> workTrendType
+        ChartPreviewSection.BREAKDOWN -> breakdownType
+        ChartPreviewSection.FINANCIAL -> financialType
+        ChartPreviewSection.COMPARISON -> comparisonType
+    }
+
+    val previewPoints = remember(previewSection, colors) {
+        when (previewSection) {
+            ChartPreviewSection.WORK_TREND -> listOf(
+                ChartDataPoint("هفته ۱", 2150f, 180f, "۳۵:۵۰", "+۳:۰۰"),
+                ChartDataPoint("هفته ۲", 2320f, 260f, "۳۸:۴۰", "+۴:۲۰"),
+                ChartDataPoint("هفته ۳", 1980f, 110f, "۳۳:۰۰", "+۱:۵۰"),
+                ChartDataPoint("هفته ۴", 2440f, 320f, "۴۰:۴۰", "+۵:۲۰"),
+            )
+            ChartPreviewSection.BREAKDOWN -> listOf(
+                ChartDataPoint("کارکرد عادی", 180f, 0f, "۱۸۰ ساعت", colorOverride = colors.chartWork),
+                ChartDataPoint("اضافه‌کاری", 26f, 0f, "۲۶ ساعت", colorOverride = colors.chartOvertime),
+                ChartDataPoint("کسری کار", 9f, 0f, "۹ ساعت", colorOverride = colors.chartShortage),
+                ChartDataPoint("تاخیر ورود", 5f, 0f, "۵ ساعت", colorOverride = colors.chartLateness),
+            )
+            ChartPreviewSection.FINANCIAL -> listOf(
+                ChartDataPoint("فروردین", 185f, 162f, "۱۸٫۵ م", "خالص ۱۶٫۲ م"),
+                ChartDataPoint("اردیبهشت", 204f, 178f, "۲۰٫۴ م", "خالص ۱۷٫۸ م"),
+                ChartDataPoint("خرداد", 196f, 171f, "۱۹٫۶ م", "خالص ۱۷٫۱ م"),
+                ChartDataPoint("تیر", 221f, 194f, "۲۲٫۱ م", "خالص ۱۹٫۴ م"),
+            )
+            ChartPreviewSection.COMPARISON -> listOf(
+                ChartDataPoint("کارکرد", 192f, 176f, "۱۹۲ ساعت", "ماه قبل ۱۷۶", colorOverride = colors.chartWork),
+                ChartDataPoint("اضافه‌کار", 28f, 19f, "۲۸ ساعت", "ماه قبل ۱۹", colorOverride = colors.chartOvertime),
+                ChartDataPoint("نظم ورود", 88f, 74f, "۸۸٪", "ماه قبل ۷۴٪", colorOverride = colors.chartMission),
+                ChartDataPoint("بهره‌وری", 94f, 82f, "۹۴٪", "ماه قبل ۸۲٪", colorOverride = colors.chartLeave),
+            )
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsBasicCard(title = "پیش‌نمایش زنده نمودار") {
-            WorkTrendBarChart(
-                entries = sampleEntries,
+        SettingsBasicCard(title = "پیش‌نمایش زنده نمودارهای حرفه‌ای") {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ChartPreviewSection.entries.forEach { sec ->
+                    val selected = previewSection == sec
+                    Surface(
+                        color = if (selected) colors.primaryContainer else colors.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        border = if (selected) BorderStroke(1.dp, colors.primary) else null,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { previewSection = sec }
+                            .testTag("chart_preview_section_${sec.name.lowercase()}"),
+                    ) {
+                        Text(
+                            text = sec.labelFa,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+
+            KarbanUnifiedChart(
+                chartType = previewChartType,
+                points = previewPoints,
+                primaryLegend = when (previewSection) {
+                    ChartPreviewSection.WORK_TREND -> "کارکرد"
+                    ChartPreviewSection.BREAKDOWN -> "تفکیک شاخص‌ها"
+                    ChartPreviewSection.FINANCIAL -> "کل دریافتی"
+                    ChartPreviewSection.COMPARISON -> "ماه جاری"
+                },
+                secondaryLegend = when (previewSection) {
+                    ChartPreviewSection.WORK_TREND -> "اضافه‌کاری"
+                    ChartPreviewSection.BREAKDOWN -> ""
+                    ChartPreviewSection.FINANCIAL -> "خالص پرداختی"
+                    ChartPreviewSection.COMPARISON -> "ماه قبل"
+                },
                 primaryColor = colors.chartWork,
                 secondaryColor = colors.chartOvertime,
-                primaryLegend = "کارکرد نمونه",
-                secondaryLegend = "اضافه‌کاری نمونه",
                 chartStyle = chartStyle,
                 isProUnlocked = true,
+                centerSummaryTitle = previewSection.labelFa,
+                centerSummaryValue = previewChartType.titleFa,
+                chartTitle = "پیش‌نمایش ${previewSection.labelFa}",
+                periodLabel = "نمونه نمایشی",
+                unitLabel = if (previewSection == ChartPreviewSection.FINANCIAL) "میلیون تومان" else "ساعت / شاخص",
+                testTagPrefix = "settings_chart_live_preview",
             )
         }
 
-        SettingsBasicCard(title = "شکل ستون‌ها و ارتفاع") {
+        SettingsBasicCard(title = "انتخاب نوع نمودار هر بخش (سه‌بعدی و دوبعدی)") {
+            Text(
+                text = "هر نوع نمودار ساختار رسم کاملاً متفاوتی دارد و انتخاب شما در مراجعات بعدی حفظ می‌شود.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+
+            Text(
+                text = "۱. نمودار روند کارکرد و ساعات کاری",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = colors.onSurface,
+            )
+            ChartTypeSelectorRow(
+                selectedType = workTrendType,
+                availableTypes = KarbanChartPresets.WORK_TREND_TYPES,
+                isProUnlocked = true,
+                onSelectType = { picked ->
+                    previewSection = ChartPreviewSection.WORK_TREND
+                    onUpdateChartStyle { it.copy(workTrendChartType = picked.name) }
+                },
+                onLockedClick = onOpenProUpgrade,
+                testTagPrefix = "settings_work_chart_type",
+            )
+
+            HorizontalDivider(color = colors.outlineVariant)
+
+            Text(
+                text = "۲. نمودار تفکیک و توزیع (کارکرد، اضافه‌کاری، کسری، فیش)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = colors.onSurface,
+            )
+            ChartTypeSelectorRow(
+                selectedType = breakdownType,
+                availableTypes = KarbanChartPresets.BREAKDOWN_TYPES,
+                isProUnlocked = true,
+                onSelectType = { picked ->
+                    previewSection = ChartPreviewSection.BREAKDOWN
+                    onUpdateChartStyle { it.copy(breakdownChartType = picked.name) }
+                },
+                onLockedClick = onOpenProUpgrade,
+                testTagPrefix = "settings_breakdown_chart_type",
+            )
+
+            HorizontalDivider(color = colors.outlineVariant)
+
+            Text(
+                text = "۳. نمودار مالی، حقوق و مزایا",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = colors.onSurface,
+            )
+            ChartTypeSelectorRow(
+                selectedType = financialType,
+                availableTypes = KarbanChartPresets.FINANCIAL_TYPES,
+                isProUnlocked = true,
+                onSelectType = { picked ->
+                    previewSection = ChartPreviewSection.FINANCIAL
+                    onUpdateChartStyle { it.copy(financialChartType = picked.name) }
+                },
+                onLockedClick = onOpenProUpgrade,
+                testTagPrefix = "settings_financial_chart_type",
+            )
+
+            HorizontalDivider(color = colors.outlineVariant)
+
+            Text(
+                text = "۴. نمودار مقایسه دوره‌ای و چندشاخصی",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = colors.onSurface,
+            )
+            ChartTypeSelectorRow(
+                selectedType = comparisonType,
+                availableTypes = KarbanChartPresets.COMPARISON_TYPES,
+                isProUnlocked = true,
+                onSelectType = { picked ->
+                    previewSection = ChartPreviewSection.COMPARISON
+                    onUpdateChartStyle { it.copy(comparisonChartType = picked.name) }
+                },
+                onLockedClick = onOpenProUpgrade,
+                testTagPrefix = "settings_comparison_chart_type",
+            )
+        }
+
+        SettingsBasicCard(title = "تم نمودار، شکل ستون‌ها و ارتفاع") {
+            Text(
+                text = "حالت نمایش پس‌زمینه نمودار",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChartThemeMode.entries.forEach { mode ->
+                    val selected = chartStyle.chartThemeMode == mode
+                    Surface(
+                        color = if (selected) colors.primaryContainer else colors.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        border = if (selected) BorderStroke(1.dp, colors.primary) else null,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onUpdateChartStyle { it.copy(chartThemeMode = mode) } }
+                            .testTag("chart_theme_mode_${mode.name.lowercase()}"),
+                    ) {
+                        Text(
+                            text = mode.titleFa,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colors.outlineVariant)
+
+            SettingsSwitchRow(
+                title = "رندر سه‌بعدی نمودارها (3D)",
+                subtitle = "در صورت خاموش بودن یا روی دستگاه‌های با حافظه پایین، نمودارهای سه‌بعدی به‌صورت خودکار با نسخه دوبعدی سبک نمایش داده می‌شوند.",
+                checked = chartStyle.enable3DEffects,
+                testTag = "switch_chart_3d_effects",
+                onCheckedChange = { enabled ->
+                    onUpdateChartStyle { it.copy(enable3DEffects = enabled) }
+                },
+            )
+
+            HorizontalDivider(color = colors.outlineVariant)
+
             Text(
                 text = "سبک لبه ستون‌های نمودار",
                 style = MaterialTheme.typography.titleSmall,

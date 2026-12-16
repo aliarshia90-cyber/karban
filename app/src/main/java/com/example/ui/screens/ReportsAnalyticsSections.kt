@@ -50,6 +50,7 @@ import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
+import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.MonthlyPayrollRecord
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
@@ -59,6 +60,7 @@ import com.example.ui.components.ChartDataPoint
 import com.example.ui.components.ChartTypeSelectorRow
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.JalaliDatePickerDialog
+import com.example.ui.components.KarbanChartPresets
 import com.example.ui.components.KarbanChartType
 import com.example.ui.components.KarbanUnifiedChart
 import com.example.ui.components.ProBadgeChip
@@ -87,15 +89,25 @@ fun ReportsSalarySummaryCard(
     settings: WorkSettings,
     salarySnapshots: List<SalarySnapshot>,
     monthlyPayroll: MonthlyPayrollRecord? = null,
+    monthlyPayrolls: List<MonthlyPayrollRecord> = emptyList(),
+    isProUnlocked: Boolean = false,
     collapsedCards: Set<String>,
     onToggleCardCollapsed: (String) -> Unit,
     onOpenSalarySettings: () -> Unit,
     onOpenPayrollTab: () -> Unit = {},
+    onOpenProUpgrade: () -> Unit = {},
+    onUpdateChartStyle: ((ChartStyleSettings) -> ChartStyleSettings) -> Unit = {},
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
+    val persistedFinancialType = KarbanChartPresets.resolveChartType(
+        settings.chartStyle.financialChartType,
+        KarbanChartType.COMBINED_CHART,
+    )
     var selectedPeriod by remember { mutableStateOf(SalaryReportPeriod.WEEKLY) }
-    var selectedChartType by remember { mutableStateOf(KarbanChartType.GRADIENT_BAR) }
+    var selectedChartType by remember(isProUnlocked, persistedFinancialType) {
+        mutableStateOf(if (isProUnlocked) persistedFinancialType else KarbanChartType.GRADIENT_BAR)
+    }
     val freeTypes = remember { KarbanChartType.entries.filter { !it.requiresPro } }
     val currency = settings.salary.currencyLabel.ifBlank { "تومان" }
 
@@ -350,10 +362,15 @@ fun ReportsSalarySummaryCard(
 
                 ChartTypeSelectorRow(
                     selectedType = selectedChartType,
-                    availableTypes = freeTypes,
-                    isProUnlocked = false,
-                    onSelectType = { selectedChartType = it },
-                    onLockedClick = {},
+                    availableTypes = if (isProUnlocked) KarbanChartPresets.FINANCIAL_TYPES else freeTypes,
+                    isProUnlocked = isProUnlocked,
+                    onSelectType = { picked ->
+                        selectedChartType = picked
+                        if (isProUnlocked) {
+                            onUpdateChartStyle { it.copy(financialChartType = picked.name) }
+                        }
+                    },
+                    onLockedClick = onOpenProUpgrade,
                     testTagPrefix = "reports_salary_chart_type",
                 )
 
@@ -365,12 +382,51 @@ fun ReportsSalarySummaryCard(
                     primaryColor = colors.chartWork,
                     secondaryColor = colors.chartOvertime,
                     chartStyle = settings.chartStyle,
-                    isProUnlocked = false,
+                    isProUnlocked = isProUnlocked,
                     centerSummaryTitle = "برآورد $periodTitle",
                     centerSummaryValue = SalaryCalculator.formatCurrencyFa(monthEarnings.totalEarnings, currency),
                     emptyMessage = "در این بازه هنوز کارکرد تکمیل‌شده‌ای برای برآورد درآمد وجود ندارد.",
+                    chartTitle = "نمودار مالی درآمد (${selectedPeriod.labelFa})",
+                    periodLabel = periodTitle,
+                    unitLabel = currency,
                     testTagPrefix = "reports_salary_chart",
                 )
+
+                if (monthlyPayrolls.size >= 2) {
+                    HorizontalDivider(color = colors.outlineVariant)
+                    val sortedPayrolls = remember(monthlyPayrolls) {
+                        monthlyPayrolls
+                            .sortedWith(compareBy<MonthlyPayrollRecord> { it.jalaliYear }.thenBy { it.jalaliMonth })
+                            .takeLast(6)
+                    }
+                    val historyPoints = remember(sortedPayrolls, currency) {
+                        sortedPayrolls.map { rec ->
+                            val shortMonth = JALALI_MONTH_NAMES[(rec.jalaliMonth - 1).coerceIn(0, 11)]
+                            val cur = rec.currencyLabel.ifBlank { currency }
+                            ChartDataPoint(
+                                label = shortMonth,
+                                primaryValue = rec.grossEarnings.toFloat(),
+                                secondaryValue = rec.netPay.toFloat(),
+                                valueLabel = "دریافتی: ${SalaryCalculator.formatCurrencyFa(rec.grossEarnings, cur)}",
+                                secondaryLabel = "خالص: ${SalaryCalculator.formatCurrencyFa(rec.netPay, cur)}",
+                            )
+                        }
+                    }
+                    KarbanUnifiedChart(
+                        chartType = if (isProUnlocked) selectedChartType else KarbanChartType.GRADIENT_BAR,
+                        points = historyPoints,
+                        primaryLegend = "کل دریافتی فیش‌ها",
+                        secondaryLegend = "خالص پرداختی",
+                        primaryColor = colors.primary,
+                        secondaryColor = colors.chartWork,
+                        chartStyle = settings.chartStyle,
+                        isProUnlocked = isProUnlocked,
+                        chartTitle = "مقایسه مالی ماهانه فیش‌های ذخیره‌شده",
+                        periodLabel = "${PersianFormatters.toPersianDigits(sortedPayrolls.size)} ماه ثبت‌شده",
+                        unitLabel = currency,
+                        testTagPrefix = "reports_monthly_payroll_trend_chart",
+                    )
+                }
             }
         }
     }
@@ -390,11 +446,17 @@ fun ReportsPeriodComparisonCard(
     collapsedCards: Set<String>,
     onToggleCardCollapsed: (String) -> Unit,
     onOpenProUpgrade: () -> Unit,
+    onUpdateChartStyle: ((ChartStyleSettings) -> ChartStyleSettings) -> Unit = {},
 ) {
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
+    val persistedComparisonType = KarbanChartPresets.resolveChartType(
+        settings.chartStyle.comparisonChartType,
+        KarbanChartType.RADAR,
+        KarbanChartPresets.COMPARISON_TYPES,
+    )
     var mode by remember { mutableStateOf(ComparisonMode.MONTH_OVER_MONTH) }
-    var chartType by remember { mutableStateOf(KarbanChartType.MULTI_SERIES_COMPARISON) }
+    var chartType by remember(persistedComparisonType) { mutableStateOf(persistedComparisonType) }
 
     val defaultRangeStart = remember(year, month) { JalaliDate(year, month, 1) }
     val defaultRangeEnd = remember(year, month) {
@@ -549,20 +611,27 @@ fun ReportsPeriodComparisonCard(
                             secondaryValue = prevSummary.totalShortageMinutes.toFloat(),
                             valueLabel = PersianFormatters.formatDurationCompact(currentSummary.totalShortageMinutes),
                             secondaryLabel = "$prevTitle: ${PersianFormatters.formatDurationCompact(prevSummary.totalShortageMinutes)}",
+                            colorOverride = colors.chartShortage,
+                        ),
+                        ChartDataPoint(
+                            label = "تاخیر",
+                            primaryValue = currentSummary.totalLatenessMinutes.toFloat(),
+                            secondaryValue = prevSummary.totalLatenessMinutes.toFloat(),
+                            valueLabel = PersianFormatters.formatDurationCompact(currentSummary.totalLatenessMinutes),
+                            secondaryLabel = "$prevTitle: ${PersianFormatters.formatDurationCompact(prevSummary.totalLatenessMinutes)}",
+                            colorOverride = colors.chartLateness,
                         ),
                     )
                 }
 
                 ChartTypeSelectorRow(
                     selectedType = chartType,
-                    availableTypes = listOf(
-                        KarbanChartType.MULTI_SERIES_COMPARISON,
-                        KarbanChartType.GRADIENT_BAR,
-                        KarbanChartType.HORIZONTAL_BAR,
-                        KarbanChartType.RADIAL_RINGS,
-                    ),
+                    availableTypes = KarbanChartPresets.COMPARISON_TYPES,
                     isProUnlocked = true,
-                    onSelectType = { chartType = it },
+                    onSelectType = { picked ->
+                        chartType = picked
+                        onUpdateChartStyle { it.copy(comparisonChartType = picked.name) }
+                    },
                     onLockedClick = onOpenProUpgrade,
                     testTagPrefix = "comparison_chart_type",
                 )
@@ -576,6 +645,9 @@ fun ReportsPeriodComparisonCard(
                     secondaryColor = colors.chartMission,
                     chartStyle = settings.chartStyle,
                     isProUnlocked = true,
+                    chartTitle = "مقایسه عملکرد $periodTitle با $prevTitle",
+                    periodLabel = "$periodTitle در برابر $prevTitle",
+                    unitLabel = "ساعت و دقیقه",
                     testTagPrefix = "reports_comparison_chart",
                 )
 

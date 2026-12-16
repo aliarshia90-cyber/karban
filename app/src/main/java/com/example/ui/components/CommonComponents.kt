@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -62,8 +65,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -123,6 +131,87 @@ fun karbanCardColor(
     appearance: KarbanAppearanceConfig = LocalKarbanAppearance.current,
 ): Color = baseColor.copy(alpha = appearance.cardSurfaceAlpha)
 
+/**
+ * Multi-layer atmospheric Glassmorphism backdrop rendered behind app content.
+ * Uses soft radial ambient glow orbs (with hardware-safe blur on Android 12+)
+ * so foreground frosted cards gain authentic depth while keeping typography razor-sharp.
+ */
+@Composable
+fun KarbanGlassBackdrop(
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalKarbanColors.current
+    val appearance = LocalKarbanAppearance.current
+    if (!appearance.useGlassBackdrop) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(colors.background),
+        )
+        return
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        colors.backdropGradientStart,
+                        colors.backdropGradientMid,
+                        colors.backdropGradientEnd,
+                    ),
+                ),
+            ),
+    ) {
+        val orbModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier
+                .fillMaxSize()
+                .blur(radius = 28.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+        } else {
+            Modifier.fillMaxSize()
+        }
+        Canvas(modifier = orbModifier) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+            val primaryOrbCenter = Offset(w * 0.85f, h * 0.10f)
+            val secondaryOrbCenter = Offset(w * 0.14f, h * 0.42f)
+            val tertiaryOrbCenter = Offset(w * 0.78f, h * 0.84f)
+            val r1 = maxOf(w, h) * 0.36f
+            val r2 = maxOf(w, h) * 0.32f
+            val r3 = maxOf(w, h) * 0.34f
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors.glassAmbientOrbPrimary, Color.Transparent),
+                    center = primaryOrbCenter,
+                    radius = r1,
+                ),
+                radius = r1,
+                center = primaryOrbCenter,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors.glassAmbientOrbSecondary, Color.Transparent),
+                    center = secondaryOrbCenter,
+                    radius = r2,
+                ),
+                radius = r2,
+                center = secondaryOrbCenter,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors.glassAmbientOrbTertiary, Color.Transparent),
+                    center = tertiaryOrbCenter,
+                    radius = r3,
+                ),
+                radius = r3,
+                center = tertiaryOrbCenter,
+            )
+        }
+    }
+}
+
 @Composable
 fun KarbanThemedCardSurface(
     modifier: Modifier = Modifier,
@@ -133,15 +222,59 @@ fun KarbanThemedCardSurface(
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
     val corner = shapeCorner ?: appearance.cardCorner
-    Surface(
-        color = karbanCardColor(colors, appearance),
-        shape = RoundedCornerShape(corner),
-        border = karbanThemedBorder(colors, appearance, borderAccent),
-        tonalElevation = if (appearance.visualStyle == KarbanThemeVisualStyle.MINIMAL) 0.dp else 1.dp,
-        shadowElevation = appearance.cardShadowElevation,
-        modifier = modifier,
-        content = content,
-    )
+    val shape = RoundedCornerShape(corner)
+
+    if (appearance.visualStyle == KarbanThemeVisualStyle.GLASS) {
+        val borderBrush = if (borderAccent != null) {
+            Brush.linearGradient(
+                colors = listOf(
+                    borderAccent.copy(alpha = 0.72f),
+                    borderAccent.copy(alpha = 0.25f),
+                ),
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    colors.glassBorderHighlight,
+                    colors.glassBorderEnd,
+                ),
+            )
+        }
+        val glassSurfaceBrush = Brush.verticalGradient(
+            colors = listOf(
+                colors.glassSurfaceTop,
+                colors.glassSurfaceBottom,
+            ),
+        )
+        Box(
+            modifier = modifier
+                .shadow(
+                    elevation = appearance.cardShadowElevation,
+                    shape = shape,
+                    ambientColor = colors.glassShadowTint.copy(alpha = if (colors.isDarkSurface) 0.42f else 0.14f),
+                    spotColor = colors.glassShadowTint.copy(alpha = if (colors.isDarkSurface) 0.48f else 0.16f),
+                )
+                .clip(shape)
+                .background(glassSurfaceBrush)
+                .border(
+                    width = appearance.cardBorderWidth,
+                    brush = borderBrush,
+                    shape = shape,
+                ),
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            color = karbanCardColor(colors, appearance),
+            shape = shape,
+            border = karbanThemedBorder(colors, appearance, borderAccent),
+            tonalElevation = if (appearance.visualStyle == KarbanThemeVisualStyle.MINIMAL) 0.dp else 1.dp,
+            shadowElevation = appearance.cardShadowElevation,
+            modifier = modifier,
+            content = content,
+        )
+    }
 }
 
 fun getRecordAccentColor(recordType: RecordType): Color = when (recordType) {
@@ -221,12 +354,25 @@ fun CollapsibleSectionHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = colors.secondary,
-                    modifier = Modifier.size(20.dp),
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.secondary.copy(alpha = if (colors.isDarkSurface) 0.18f else 0.12f))
+                        .border(
+                            width = 0.8.dp,
+                            color = colors.secondary.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(10.dp),
+                        ),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = colors.secondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -332,8 +478,9 @@ fun CollapsibleSectionCard(
 fun MiniMetricChip(label: String, color: Color) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(color.copy(alpha = 0.12f))
+            .clip(RoundedCornerShape(9.dp))
+            .background(color.copy(alpha = 0.13f))
+            .border(0.75.dp, color.copy(alpha = 0.24f), RoundedCornerShape(9.dp))
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(

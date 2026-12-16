@@ -1,33 +1,35 @@
 package com.example.ui.components
 
+import android.app.ActivityManager
+import android.content.Context
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,44 +43,117 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.ChartColorPalette
 import com.example.domain.model.ChartStyleSettings
-import com.example.ui.theme.LocalKarbanAppearance
+import com.example.domain.model.ChartThemeMode
+import com.example.ui.components.charts.Bar3DChartCanvas
+import com.example.ui.components.charts.ChartZoomDialog
+import com.example.ui.components.charts.CircularProgressModernView
+import com.example.ui.components.charts.CombinedBarLineChartCanvas
+import com.example.ui.components.charts.GradientBarModernCanvas
+import com.example.ui.components.charts.HorizontalBarModernView
+import com.example.ui.components.charts.MultiSegmentDonutOrPieView
+import com.example.ui.components.charts.MultiSeriesModernCanvas
+import com.example.ui.components.charts.PieOrDonut3DChartView
+import com.example.ui.components.charts.RadarChartView
+import com.example.ui.components.charts.RadialRingsModernView
+import com.example.ui.components.charts.SmoothLineOrAreaModernCanvas
+import com.example.ui.components.charts.Surface3DChartCanvas
 import com.example.ui.theme.LocalKarbanColors
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.hypot
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 enum class KarbanChartType(
     val titleFa: String,
     val requiresPro: Boolean = false,
+    val is3D: Boolean = false,
 ) {
-    GRADIENT_BAR("میله‌ای", false),
-    SMOOTH_LINE("خطی", false),
-    FILLED_AREA("ناحیه‌ای", false),
-    CIRCULAR_PROGRESS("پیشرفت", false),
-    COMPACT_DONUT("دایره‌ای", false),
-    HORIZONTAL_BAR("میله‌ای افقی", true),
-    PIE("پای", true),
-    RADIAL_RINGS("حلقه‌ای", true),
-    MULTI_SERIES_COMPARISON("مقایسه‌ای", true),
+    // Modern 2D (Free core)
+    GRADIENT_BAR("میله‌ای", false, false),
+    SMOOTH_LINE("خطی نرم", false, false),
+    FILLED_AREA("ناحیه‌ای", false, false),
+    CIRCULAR_PROGRESS("پیشرفت", false, false),
+    COMPACT_DONUT("حلقه‌ای چندبخشی", false, false),
+
+    // Pro 3D Charts
+    BAR_3D("میله‌ای سه‌بعدی", true, true),
+    PIE_3D("دایره‌ای سه‌بعدی", true, true),
+    DONUT_3D("حلقه‌ای سه‌بعدی", true, true),
+    SURFACE_3D("سطحی سه‌بعدی", true, true),
+
+    // Pro Modern 2D Charts
+    HORIZONTAL_BAR("میله‌ای افقی", true, false),
+    PIE("دایره‌ای", true, false),
+    RADAR("راداری", true, false),
+    RADIAL_RINGS("حلقه‌ای شاخص", true, false),
+    MULTI_SERIES_COMPARISON("مقایسه‌ای چندسری", true, false),
+    COMBINED_CHART("ترکیبی", true, false),
+}
+
+object KarbanChartPresets {
+    val WORK_TREND_TYPES: List<KarbanChartType> = listOf(
+        KarbanChartType.BAR_3D,
+        KarbanChartType.COMBINED_CHART,
+        KarbanChartType.SURFACE_3D,
+        KarbanChartType.SMOOTH_LINE,
+        KarbanChartType.FILLED_AREA,
+        KarbanChartType.GRADIENT_BAR,
+        KarbanChartType.MULTI_SERIES_COMPARISON,
+    )
+
+    val BREAKDOWN_TYPES: List<KarbanChartType> = listOf(
+        KarbanChartType.DONUT_3D,
+        KarbanChartType.PIE_3D,
+        KarbanChartType.COMPACT_DONUT,
+        KarbanChartType.HORIZONTAL_BAR,
+        KarbanChartType.RADAR,
+        KarbanChartType.RADIAL_RINGS,
+        KarbanChartType.PIE,
+    )
+
+    val FINANCIAL_TYPES: List<KarbanChartType> = listOf(
+        KarbanChartType.COMBINED_CHART,
+        KarbanChartType.BAR_3D,
+        KarbanChartType.DONUT_3D,
+        KarbanChartType.PIE_3D,
+        KarbanChartType.FILLED_AREA,
+        KarbanChartType.HORIZONTAL_BAR,
+        KarbanChartType.GRADIENT_BAR,
+    )
+
+    val COMPARISON_TYPES: List<KarbanChartType> = listOf(
+        KarbanChartType.RADAR,
+        KarbanChartType.BAR_3D,
+        KarbanChartType.COMBINED_CHART,
+        KarbanChartType.MULTI_SERIES_COMPARISON,
+        KarbanChartType.SURFACE_3D,
+        KarbanChartType.HORIZONTAL_BAR,
+    )
+
+    fun resolveChartType(
+        serializedName: String?,
+        fallback: KarbanChartType,
+        allowed: List<KarbanChartType>? = null,
+    ): KarbanChartType {
+        val parsed = KarbanChartType.entries.firstOrNull {
+            it.name.equals(serializedName?.trim(), ignoreCase = true)
+        } ?: fallback
+        return if (allowed != null && parsed !in allowed) fallback else parsed
+    }
+
+    fun fallback2DType(type: KarbanChartType): KarbanChartType = when (type) {
+        KarbanChartType.BAR_3D -> KarbanChartType.GRADIENT_BAR
+        KarbanChartType.PIE_3D -> KarbanChartType.PIE
+        KarbanChartType.DONUT_3D -> KarbanChartType.COMPACT_DONUT
+        KarbanChartType.SURFACE_3D -> KarbanChartType.FILLED_AREA
+        else -> type
+    }
 }
 
 data class ChartDataPoint(
@@ -108,12 +183,20 @@ fun ChartTypeSelectorRow(
         availableTypes.forEach { type ->
             val locked = type.requiresPro && !isProUnlocked
             val selected = selectedType == type && !locked
+            val shape = RoundedCornerShape(11.dp)
             Surface(
-                color = if (selected) colors.primaryContainer else colors.surfaceVariant,
-                shape = RoundedCornerShape(10.dp),
-                border = if (selected) BorderStroke(1.dp, colors.primary) else null,
+                color = if (selected) {
+                    colors.primary.copy(alpha = if (colors.isDarkSurface) 0.24f else 0.14f)
+                } else {
+                    colors.surfaceVariant.copy(alpha = if (colors.isDarkSurface) 0.55f else 0.72f)
+                },
+                shape = shape,
+                border = BorderStroke(
+                    width = if (selected) 1.2.dp else 0.75.dp,
+                    color = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.65f),
+                ),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(shape)
                     .clickable {
                         if (locked) onLockedClick() else onSelectType(type)
                     }
@@ -136,8 +219,26 @@ fun ChartTypeSelectorRow(
                         text = type.titleFa,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                        color = if (selected) colors.primary else colors.onSurface,
                     )
+                    if (type.is3D) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(
+                                    if (selected) colors.secondary.copy(alpha = 0.24f)
+                                    else colors.secondary.copy(alpha = 0.13f),
+                                )
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = "3D",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = colors.secondary,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -159,14 +260,60 @@ fun KarbanUnifiedChart(
     centerSummaryValue: String = "",
     emptyMessage: String = "هنوز داده‌ای در این بازه ثبت نشده است؛ با ثبت ترددها، نمودار تعاملی این بخش نمایش داده می‌شود.",
     testTagPrefix: String = "unified_chart",
+    chartTitle: String = "",
+    periodLabel: String = "",
+    unitLabel: String = "",
+    allowZoom: Boolean = true,
 ) {
     val colors = LocalKarbanColors.current
+    val context = LocalContext.current
+    val isLowRamDevice = remember(context) {
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            am?.isLowRamDevice == true
+        }.getOrDefault(false)
+    }
+
     val effectiveStyle = if (isProUnlocked) chartStyle else ChartStyleSettings()
-    val effectiveType = if (chartType.requiresPro && !isProUnlocked) {
+    val proCheckedType = if (chartType.requiresPro && !isProUnlocked) {
         KarbanChartType.GRADIENT_BAR
     } else {
         chartType
     }
+    val use3DFallback = proCheckedType.is3D && (!effectiveStyle.enable3DEffects || isLowRamDevice)
+    val effectiveType = if (use3DFallback) {
+        KarbanChartPresets.fallback2DType(proCheckedType)
+    } else {
+        proCheckedType
+    }
+
+    // Resolve chart canvas light/dark mode independently if chosen in Pro settings
+    val isDarkCanvas = when (effectiveStyle.chartThemeMode) {
+        ChartThemeMode.THEME_MATCH -> colors.isDarkSurface
+        ChartThemeMode.DARK -> true
+        ChartThemeMode.LIGHT -> false
+    }
+    val canvasSurfaceTop = when {
+        effectiveStyle.chartThemeMode == ChartThemeMode.THEME_MATCH ->
+            if (colors.isDarkSurface) Color(0xFF0E1D34).copy(alpha = 0.56f) else Color.White.copy(alpha = 0.62f)
+        isDarkCanvas -> Color(0xFF0B182C).copy(alpha = 0.94f)
+        else -> Color(0xFFFAFDFF).copy(alpha = 0.96f)
+    }
+    val canvasSurfaceBottom = when {
+        effectiveStyle.chartThemeMode == ChartThemeMode.THEME_MATCH ->
+            if (colors.isDarkSurface) Color(0xFF091426).copy(alpha = 0.42f) else Color(0xFFF1F7FD).copy(alpha = 0.46f)
+        isDarkCanvas -> Color(0xFF071120).copy(alpha = 0.94f)
+        else -> Color(0xFFEFF6FD).copy(alpha = 0.94f)
+    }
+    val canvasOnSurface = if (isDarkCanvas) Color(0xFFF1F6FC) else Color(0xFF0E1B2E)
+    val canvasMuted = if (isDarkCanvas) Color(0xFFB3C5DB) else Color(0xFF475B73)
+    val canvasGrid = if (isDarkCanvas) Color(0xFF64748B) else Color(0xFF94A3B8)
+    val canvasBorder = if (isDarkCanvas) {
+        Color(0xFF7DD3FC).copy(alpha = 0.24f)
+    } else {
+        Color.White.copy(alpha = 0.85f)
+    }
+    val canvasTrack = if (isDarkCanvas) Color(0xFF1E324D) else Color(0xFFE2ECF6)
 
     val (resolvedPrimary, resolvedSecondary) = when (effectiveStyle.colorPalette) {
         ChartColorPalette.THEME_DEFAULT -> primaryColor to secondaryColor
@@ -195,48 +342,106 @@ fun KarbanUnifiedChart(
                 .takeIf { it >= 0 } ?: 0,
         )
     }
-    var revealed by remember { mutableStateOf(false) }
+    var showZoomDialog by remember { mutableStateOf(false) }
+
+    var animTarget by remember(points, effectiveType) { mutableStateOf(0f) }
     LaunchedEffect(points, effectiveType) {
-        revealed = true
+        animTarget = 1f
     }
     val animProgress by animateFloatAsState(
-        targetValue = if (revealed) 1f else 0f,
-        animationSpec = tween(durationMillis = 520),
+        targetValue = animTarget,
+        animationSpec = tween(durationMillis = 560),
         label = "chart_reveal",
     )
 
-    val chartHeightDp = effectiveStyle.heightMode.heightDp
+    val chartHeight = effectiveStyle.heightMode.heightDp.dp
+    val showZoomButton = allowZoom && hasAnyData && points.isNotEmpty()
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("${testTagPrefix}_root"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (effectiveStyle.showLegend && effectiveType != KarbanChartType.PIE && effectiveType != KarbanChartType.COMPACT_DONUT && effectiveType != KarbanChartType.RADIAL_RINGS) {
+        // Header strip: title, period, measurement unit, 3D/lightweight badge, zoom button
+        if (chartTitle.isNotBlank() || periodLabel.isNotBlank() || unitLabel.isNotBlank() || showZoomButton) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    SuiteLegendDot(color = resolvedPrimary, label = primaryLegend)
-                    if (secondaryLegend.isNotBlank() &&
-                        (effectiveStyle.showOvertimeOverlay || effectiveType == KarbanChartType.MULTI_SERIES_COMPARISON)
-                    ) {
-                        SuiteLegendDot(color = resolvedSecondary, label = secondaryLegend)
+                    if (chartTitle.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = chartTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (effectiveType.is3D) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(colors.secondary.copy(alpha = 0.16f))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = "۳بعدی",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.secondary,
+                                    )
+                                }
+                            } else if (use3DFallback) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(colors.surfaceVariant)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = "حالت سبک دوبعدی",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val metaText = listOf(periodLabel, unitLabel)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                    if (metaText.isNotBlank()) {
+                        Text(
+                            text = PersianFormatters.toPersianDigits(metaText),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                if (centerSummaryValue.isNotBlank()) {
-                    Text(
-                        text = centerSummaryValue,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = resolvedPrimary,
-                    )
+                if (showZoomButton) {
+                    IconButton(
+                        onClick = { showZoomDialog = true },
+                        modifier = Modifier.testTag("${testTagPrefix}_zoom_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenInFull,
+                            contentDescription = "بزرگ‌نمایی نمودار",
+                            tint = colors.primary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
             }
         }
@@ -259,7 +464,7 @@ fun KarbanUnifiedChart(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(resolvedPrimary.copy(alpha = 0.14f)),
                     ) {
                         Icon(
@@ -276,986 +481,379 @@ fun KarbanUnifiedChart(
                     )
                 }
             }
-            return@Column
-        }
+        } else {
+            // Glass Chart Stage Frame (adapts cleanly to chosen ChartThemeMode)
+            val stageShape = RoundedCornerShape(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(stageShape)
+                    .background(Brush.verticalGradient(listOf(canvasSurfaceTop, canvasSurfaceBottom)))
+                    .border(1.dp, canvasBorder, stageShape)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val usesInlineBreakdownLegend = effectiveType in setOf(
+                    KarbanChartType.PIE,
+                    KarbanChartType.PIE_3D,
+                    KarbanChartType.COMPACT_DONUT,
+                    KarbanChartType.DONUT_3D,
+                    KarbanChartType.RADIAL_RINGS,
+                )
 
-        val activePoint = points.getOrNull(selectedIndex)
-        AnimatedVisibility(
-            visible = activePoint != null && effectiveType != KarbanChartType.CIRCULAR_PROGRESS,
-            enter = fadeIn(),
-            exit = fadeOut(),
-        ) {
-            activePoint?.let { pt ->
-                val pct = if (totalPrimary > 0f) ((pt.primaryValue / totalPrimary) * 100f).roundToInt() else 0
-                Surface(
-                    color = karbanCardColor(colors.surfaceVariant.copy(alpha = 0.72f)),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, resolvedPrimary.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("${testTagPrefix}_inspector"),
-                ) {
+                if (effectiveStyle.showLegend && !usesInlineBreakdownLegend) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "${PersianFormatters.toPersianDigits(pt.label)} (${PersianFormatters.toPersianDigits(pct)}٪)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = pt.valueLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = pt.colorOverride ?: resolvedPrimary,
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SuiteLegendDot(
+                                color = resolvedPrimary,
+                                label = primaryLegend,
+                                textColor = canvasMuted,
                             )
-                            if (pt.secondaryLabel.isNotBlank()) {
-                                Text(
-                                    text = pt.secondaryLabel,
-                                    style = MaterialTheme.typography.labelSmall,
+                            val showSecLegend = secondaryLegend.isNotBlank() && (
+                                effectiveStyle.showOvertimeOverlay ||
+                                    effectiveType == KarbanChartType.MULTI_SERIES_COMPARISON ||
+                                    effectiveType == KarbanChartType.COMBINED_CHART ||
+                                    effectiveType == KarbanChartType.SURFACE_3D ||
+                                    effectiveType == KarbanChartType.RADAR
+                                )
+                            if (showSecLegend) {
+                                SuiteLegendDot(
                                     color = resolvedSecondary,
-                                    fontWeight = FontWeight.SemiBold,
+                                    label = secondaryLegend,
+                                    textColor = canvasMuted,
                                 )
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        when (effectiveType) {
-            KarbanChartType.GRADIENT_BAR -> {
-                GradientBarCanvas(
-                    points = points,
-                    selectedIndex = selectedIndex,
-                    onSelectIndex = { selectedIndex = it },
-                    primaryColor = resolvedPrimary,
-                    secondaryColor = resolvedSecondary,
-                    chartStyle = effectiveStyle,
-                    animProgress = animProgress,
-                    chartHeightDp = chartHeightDp,
-                    gridColor = colors.outlineVariant.copy(alpha = 0.55f),
-                    trackColor = colors.surfaceVariant.copy(alpha = 0.5f),
-                    labelColor = colors.onSurfaceVariant,
-                )
-            }
-
-            KarbanChartType.SMOOTH_LINE, KarbanChartType.FILLED_AREA -> {
-                SmoothLineOrAreaCanvas(
-                    points = points,
-                    selectedIndex = selectedIndex,
-                    onSelectIndex = { selectedIndex = it },
-                    primaryColor = resolvedPrimary,
-                    secondaryColor = resolvedSecondary,
-                    fillArea = effectiveType == KarbanChartType.FILLED_AREA,
-                    showGridLines = effectiveStyle.showGridLines,
-                    showSecondarySeries = effectiveStyle.showOvertimeOverlay && points.any { it.secondaryValue > 0f },
-                    animProgress = animProgress,
-                    chartHeightDp = chartHeightDp,
-                    gridColor = colors.outlineVariant.copy(alpha = 0.55f),
-                    pointCenterColor = colors.surface,
-                    labelColor = colors.onSurfaceVariant,
-                )
-            }
-
-            KarbanChartType.CIRCULAR_PROGRESS -> {
-                CircularProgressView(
-                    points = points,
-                    totalPrimary = totalPrimary,
-                    targetValue = progressTargetValue,
-                    primaryColor = resolvedPrimary,
-                    secondaryColor = resolvedSecondary,
-                    centerTitle = centerSummaryTitle.ifBlank { primaryLegend },
-                    centerValue = centerSummaryValue.ifBlank {
-                        points.firstOrNull()?.valueLabel ?: ""
-                    },
-                    animProgress = animProgress,
-                )
-            }
-
-            KarbanChartType.COMPACT_DONUT, KarbanChartType.PIE -> {
-                DonutOrPieView(
-                    points = points,
-                    selectedIndex = selectedIndex,
-                    onSelectIndex = { selectedIndex = it },
-                    isDonut = effectiveType == KarbanChartType.COMPACT_DONUT,
-                    palette = slicePalette,
-                    animProgress = animProgress,
-                    centerTitle = centerSummaryTitle.ifBlank { primaryLegend },
-                    centerValue = centerSummaryValue,
-                )
-            }
-
-            KarbanChartType.HORIZONTAL_BAR -> {
-                HorizontalBarListView(
-                    points = points,
-                    selectedIndex = selectedIndex,
-                    onSelectIndex = { selectedIndex = it },
-                    primaryColor = resolvedPrimary,
-                    secondaryColor = resolvedSecondary,
-                    animProgress = animProgress,
-                )
-            }
-
-            KarbanChartType.RADIAL_RINGS -> {
-                RadialRingsView(
-                    points = points,
-                    selectedIndex = selectedIndex,
-                    onSelectIndex = { selectedIndex = it },
-                    palette = slicePalette,
-                    animProgress = animProgress,
-                )
-            }
-
-            KarbanChartType.MULTI_SERIES_COMPARISON -> {
-                MultiSeriesComparisonCanvas(
-                    points = points,
-                    selectedIndex = selectedIndex,
-                    onSelectIndex = { selectedIndex = it },
-                    primaryColor = resolvedPrimary,
-                    secondaryColor = resolvedSecondary,
-                    chartStyle = effectiveStyle,
-                    animProgress = animProgress,
-                    chartHeightDp = chartHeightDp,
-                    gridColor = colors.outlineVariant.copy(alpha = 0.55f),
-                    labelColor = colors.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GradientBarCanvas(
-    points: List<ChartDataPoint>,
-    selectedIndex: Int,
-    onSelectIndex: (Int) -> Unit,
-    primaryColor: Color,
-    secondaryColor: Color,
-    chartStyle: ChartStyleSettings,
-    animProgress: Float,
-    chartHeightDp: Int,
-    gridColor: Color,
-    trackColor: Color,
-    labelColor: Color,
-) {
-    val maxVal = maxOf(
-        1f,
-        points.maxOfOrNull {
-            it.primaryValue + if (chartStyle.showOvertimeOverlay) it.secondaryValue else 0f
-        } ?: 1f,
-    )
-    val cornerDp = chartStyle.barStyle.cornerDp.dp
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(chartHeightDp.dp)
-                .pointerInput(points) {
-                    detectTapGestures { offset ->
-                        if (points.isNotEmpty() && size.width > 0) {
-                            val idx = ((offset.x / size.width) * points.size).toInt()
-                                .coerceIn(0, points.lastIndex)
-                            onSelectIndex(idx)
+                        if (centerSummaryValue.isNotBlank()) {
+                            Text(
+                                text = centerSummaryValue,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = resolvedPrimary,
+                                maxLines = 1,
+                            )
                         }
                     }
-                },
-        ) {
-            if (chartStyle.showGridLines) {
-                for (i in 1..3) {
-                    val y = size.height * (i / 4f)
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.dp.toPx(),
-                    )
                 }
-            }
 
-            val count = points.size.coerceAtLeast(1)
-            val gap = 6.dp.toPx()
-            val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(4f)
-            val radius = CornerRadius(cornerDp.toPx(), cornerDp.toPx())
-
-            points.forEachIndexed { idx, pt ->
-                val left = idx * (barWidth + gap)
-                val barColor = pt.colorOverride ?: primaryColor
-                val isSelected = idx == selectedIndex
-
-                drawRoundRect(
-                    color = if (isSelected) barColor.copy(alpha = 0.16f) else trackColor,
-                    topLeft = Offset(left, 0f),
-                    size = Size(barWidth, size.height),
-                    cornerRadius = radius,
-                )
-
-                val pHeight = ((pt.primaryValue / maxVal) * size.height * animProgress).coerceIn(0f, size.height)
-                val sHeight = if (chartStyle.showOvertimeOverlay) {
-                    ((pt.secondaryValue / maxVal) * size.height * animProgress).coerceIn(0f, size.height - pHeight)
-                } else 0f
-
-                if (pHeight > 0f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(barColor, barColor.copy(alpha = 0.72f)),
-                        ),
-                        topLeft = Offset(left, size.height - pHeight),
-                        size = Size(barWidth, pHeight),
-                        cornerRadius = radius,
-                    )
-                }
-                if (sHeight > 0f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(secondaryColor, secondaryColor.copy(alpha = 0.78f)),
-                        ),
-                        topLeft = Offset(left, size.height - pHeight - sHeight),
-                        size = Size(barWidth, sHeight),
-                        cornerRadius = radius,
-                    )
-                }
-                if (isSelected) {
-                    drawRoundRect(
-                        color = barColor.copy(alpha = 0.75f),
-                        topLeft = Offset(left, 0f),
-                        size = Size(barWidth, size.height),
-                        cornerRadius = radius,
-                        style = Stroke(width = 1.5.dp.toPx()),
-                    )
-                }
-            }
-        }
-
-        ChartAxisLabelsRow(
-            points = points,
-            selectedIndex = selectedIndex,
-            activeColor = primaryColor,
-            defaultColor = labelColor,
-        )
-    }
-}
-
-@Composable
-private fun SmoothLineOrAreaCanvas(
-    points: List<ChartDataPoint>,
-    selectedIndex: Int,
-    onSelectIndex: (Int) -> Unit,
-    primaryColor: Color,
-    secondaryColor: Color,
-    fillArea: Boolean,
-    showGridLines: Boolean,
-    showSecondarySeries: Boolean,
-    animProgress: Float,
-    chartHeightDp: Int,
-    gridColor: Color,
-    pointCenterColor: Color,
-    labelColor: Color,
-) {
-    val maxVal = maxOf(
-        1f,
-        points.maxOfOrNull { maxOf(it.primaryValue, if (showSecondarySeries) it.secondaryValue else 0f) } ?: 1f,
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(chartHeightDp.dp)
-                .pointerInput(points) {
-                    detectTapGestures { offset ->
-                        if (points.size == 1) {
-                            onSelectIndex(0)
-                        } else if (points.size > 1 && size.width > 0) {
-                            val padX = 14.dp.toPx()
-                            val usableW = (size.width - padX * 2).coerceAtLeast(1f)
-                            val frac = ((offset.x - padX) / usableW).coerceIn(0f, 1f)
-                            val idx = (frac * (points.size - 1)).roundToInt().coerceIn(0, points.lastIndex)
-                            onSelectIndex(idx)
-                        }
-                    }
-                },
-        ) {
-            val padX = 14.dp.toPx()
-            val padY = 14.dp.toPx()
-            val usableW = (size.width - padX * 2).coerceAtLeast(1f)
-            val usableH = (size.height - padY * 2).coerceAtLeast(1f)
-
-            if (showGridLines) {
-                for (i in 0..3) {
-                    val y = padY + usableH * (i / 3f)
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                }
-            }
-
-            fun coordsFor(selector: (ChartDataPoint) -> Float): List<Offset> {
-                return points.mapIndexed { idx, pt ->
-                    val x = if (points.size == 1) {
-                        size.width / 2f
-                    } else {
-                        padX + usableW * (idx.toFloat() / (points.size - 1))
-                    }
-                    val v = (selector(pt) / maxVal).coerceIn(0f, 1f) * animProgress
-                    val y = padY + usableH * (1f - v)
-                    Offset(x, y)
-                }
-            }
-
-            fun buildSmoothPath(offsets: List<Offset>): Path {
-                val path = Path()
-                if (offsets.isEmpty()) return path
-                path.moveTo(offsets.first().x, offsets.first().y)
-                for (i in 0 until offsets.lastIndex) {
-                    val p0 = offsets[i]
-                    val p1 = offsets[i + 1]
-                    val midX = (p0.x + p1.x) / 2f
-                    path.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
-                }
-                return path
-            }
-
-            val primaryCoords = coordsFor { it.primaryValue }
-            val primaryPath = buildSmoothPath(primaryCoords)
-
-            if (fillArea && primaryCoords.size >= 2) {
-                val fillPath = Path().apply {
-                    addPath(primaryPath)
-                    lineTo(primaryCoords.last().x, padY + usableH)
-                    lineTo(primaryCoords.first().x, padY + usableH)
-                    close()
-                }
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            primaryColor.copy(alpha = 0.38f),
-                            primaryColor.copy(alpha = 0.03f),
-                        ),
-                        startY = padY,
-                        endY = padY + usableH,
-                    ),
-                )
-            }
-
-            if (showSecondarySeries) {
-                val secCoords = coordsFor { it.secondaryValue }
-                if (secCoords.size >= 2) {
-                    drawPath(
-                        path = buildSmoothPath(secCoords),
-                        color = secondaryColor,
-                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                }
-                secCoords.forEach { offset ->
-                    drawCircle(color = secondaryColor, radius = 3.5.dp.toPx(), center = offset)
-                }
-            }
-
-            if (primaryCoords.size >= 2) {
-                drawPath(
-                    path = primaryPath,
-                    color = primaryColor,
-                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round),
-                )
-            }
-
-            primaryCoords.forEachIndexed { idx, pt ->
-                val isSelected = idx == selectedIndex
-                if (isSelected) {
-                    drawLine(
-                        color = primaryColor.copy(alpha = 0.35f),
-                        start = Offset(pt.x, padY),
-                        end = Offset(pt.x, padY + usableH),
-                        strokeWidth = 1.5.dp.toPx(),
-                    )
-                    drawCircle(color = primaryColor.copy(alpha = 0.24f), radius = 10.dp.toPx(), center = pt)
-                }
-                drawCircle(color = primaryColor, radius = if (isSelected) 5.5.dp.toPx() else 4.dp.toPx(), center = pt)
-                drawCircle(color = pointCenterColor, radius = if (isSelected) 2.5.dp.toPx() else 1.8.dp.toPx(), center = pt)
-            }
-        }
-
-        ChartAxisLabelsRow(
-            points = points,
-            selectedIndex = selectedIndex,
-            activeColor = primaryColor,
-            defaultColor = labelColor,
-        )
-    }
-}
-
-@Composable
-private fun MultiSeriesComparisonCanvas(
-    points: List<ChartDataPoint>,
-    selectedIndex: Int,
-    onSelectIndex: (Int) -> Unit,
-    primaryColor: Color,
-    secondaryColor: Color,
-    chartStyle: ChartStyleSettings,
-    animProgress: Float,
-    chartHeightDp: Int,
-    gridColor: Color,
-    labelColor: Color,
-) {
-    val maxVal = maxOf(
-        1f,
-        points.maxOfOrNull { maxOf(it.primaryValue, it.secondaryValue) } ?: 1f,
-    )
-    val cornerDp = chartStyle.barStyle.cornerDp.dp
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(chartHeightDp.dp)
-                .pointerInput(points) {
-                    detectTapGestures { offset ->
-                        if (points.isNotEmpty() && size.width > 0) {
-                            val idx = ((offset.x / size.width) * points.size).toInt()
-                                .coerceIn(0, points.lastIndex)
-                            onSelectIndex(idx)
-                        }
-                    }
-                },
-        ) {
-            if (chartStyle.showGridLines) {
-                for (i in 1..3) {
-                    val y = size.height * (i / 4f)
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                }
-            }
-
-            val count = points.size.coerceAtLeast(1)
-            val groupGap = 8.dp.toPx()
-            val groupW = ((size.width - groupGap * (count - 1)) / count).coerceAtLeast(8f)
-            val innerGap = 3.dp.toPx()
-            val singleW = ((groupW - innerGap) / 2f).coerceAtLeast(3f)
-            val radius = CornerRadius(cornerDp.toPx(), cornerDp.toPx())
-
-            points.forEachIndexed { idx, pt ->
-                val left = idx * (groupW + groupGap)
-                if (idx == selectedIndex) {
-                    drawRoundRect(
-                        color = primaryColor.copy(alpha = 0.08f),
-                        topLeft = Offset(left - 2.dp.toPx(), 0f),
-                        size = Size(groupW + 4.dp.toPx(), size.height),
-                        cornerRadius = radius,
-                    )
-                }
-                val h1 = ((pt.primaryValue / maxVal) * size.height * animProgress).coerceIn(0f, size.height)
-                val h2 = ((pt.secondaryValue / maxVal) * size.height * animProgress).coerceIn(0f, size.height)
-                if (h1 > 0f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(listOf(primaryColor, primaryColor.copy(alpha = 0.72f))),
-                        topLeft = Offset(left, size.height - h1),
-                        size = Size(singleW, h1),
-                        cornerRadius = radius,
-                    )
-                }
-                if (h2 > 0f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(listOf(secondaryColor, secondaryColor.copy(alpha = 0.72f))),
-                        topLeft = Offset(left + singleW + innerGap, size.height - h2),
-                        size = Size(singleW, h2),
-                        cornerRadius = radius,
-                    )
-                }
-            }
-        }
-
-        ChartAxisLabelsRow(
-            points = points,
-            selectedIndex = selectedIndex,
-            activeColor = primaryColor,
-            defaultColor = labelColor,
-        )
-    }
-}
-
-@Composable
-private fun CircularProgressView(
-    points: List<ChartDataPoint>,
-    totalPrimary: Float,
-    targetValue: Float?,
-    primaryColor: Color,
-    secondaryColor: Color,
-    centerTitle: String,
-    centerValue: String,
-    animProgress: Float,
-) {
-    val colors = LocalKarbanColors.current
-    val resolvedTarget = targetValue?.takeIf { it > 0f } ?: maxOf(totalPrimary, 1f)
-    val ratio = (totalPrimary / resolvedTarget).coerceIn(0f, 1.5f)
-    val sweepFraction = ratio.coerceIn(0f, 1f) * animProgress
-    val percentInt = (ratio * 100f).roundToInt()
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(168.dp),
-        ) {
-            Canvas(modifier = Modifier.size(156.dp)) {
-                val strokeW = 16.dp.toPx()
-                val arcSize = Size(size.width - strokeW, size.height - strokeW)
-                val topLeft = Offset(strokeW / 2f, strokeW / 2f)
-                drawArc(
-                    color = colors.surfaceVariant,
-                    startAngle = -90f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round),
-                )
-                if (sweepFraction > 0f) {
-                    drawArc(
-                        brush = Brush.sweepGradient(listOf(primaryColor, secondaryColor, primaryColor)),
-                        startAngle = -90f,
-                        sweepAngle = 360f * sweepFraction,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
-                    )
-                }
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "${PersianFormatters.toPersianDigits(percentInt)}٪",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryColor,
-                )
-                Text(
-                    text = centerTitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (centerValue.isNotBlank()) {
-                    Text(
-                        text = centerValue,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            points.take(6).forEach { pt ->
-                val share = if (totalPrimary > 0f) ((pt.primaryValue / totalPrimary) * 100f).roundToInt() else 0
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                // Tapped-point Floating Glass Inspector
+                val selectedPoint = points.getOrNull(selectedIndex)
+                AnimatedVisibility(
+                    visible = selectedPoint != null &&
+                        effectiveType != KarbanChartType.CIRCULAR_PROGRESS &&
+                        !usesInlineBreakdownLegend,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
                 ) {
-                    Text(
-                        text = "${PersianFormatters.toPersianDigits(pt.label)} (${PersianFormatters.toPersianDigits(share)}٪)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                    Text(
-                        text = pt.valueLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = pt.colorOverride ?: colors.onSurface,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DonutOrPieView(
-    points: List<ChartDataPoint>,
-    selectedIndex: Int,
-    onSelectIndex: (Int) -> Unit,
-    isDonut: Boolean,
-    palette: List<Color>,
-    animProgress: Float,
-    centerTitle: String,
-    centerValue: String,
-) {
-    val colors = LocalKarbanColors.current
-    val nonZero = points.mapIndexed { idx, pt -> idx to pt }.filter { it.second.primaryValue > 0f }
-    val total = nonZero.sumOf { it.second.primaryValue.toDouble() }.toFloat().coerceAtLeast(1f)
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(180.dp),
-        ) {
-            Canvas(
-                modifier = Modifier
-                    .size(168.dp)
-                    .pointerInput(nonZero) {
-                        detectTapGestures { offset ->
-                            val cx = size.width / 2f
-                            val cy = size.height / 2f
-                            val dx = offset.x - cx
-                            val dy = offset.y - cy
-                            val dist = hypot(dx, dy)
-                            val radius = min(size.width, size.height) / 2f
-                            if (dist <= radius) {
-                                var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
-                                if (angle < 0f) angle += 360f
-                                var acc = 0f
-                                for ((origIdx, pt) in nonZero) {
-                                    val sweep = (pt.primaryValue / total) * 360f
-                                    if (angle in acc..(acc + sweep)) {
-                                        onSelectIndex(origIdx)
-                                        break
-                                    }
-                                    acc += sweep
+                    selectedPoint?.let { pt ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(
+                                    resolvedPrimary.copy(alpha = if (isDarkCanvas) 0.16f else 0.10f),
+                                )
+                                .border(
+                                    width = 0.8.dp,
+                                    color = resolvedPrimary.copy(alpha = 0.28f),
+                                    shape = RoundedCornerShape(11.dp),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = PersianFormatters.toPersianDigits(pt.label),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = canvasOnSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = pt.valueLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = pt.colorOverride ?: resolvedPrimary,
+                                )
+                                if (pt.secondaryLabel.isNotBlank()) {
+                                    Text(
+                                        text = pt.secondaryLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = resolvedSecondary,
+                                    )
                                 }
                             }
                         }
-                    },
-            ) {
-                var startAngle = -90f
-                val strokeW = if (isDonut) 26.dp.toPx() else size.minDimension / 2f
-                val inset = strokeW / 2f
-                val arcSize = Size(size.width - strokeW, size.height - strokeW)
-                val topLeft = Offset(inset, inset)
-
-                nonZero.forEachIndexed { sliceIdx, (origIdx, pt) ->
-                    val sweep = (pt.primaryValue / total) * 360f * animProgress
-                    val sliceColor = pt.colorOverride ?: palette[sliceIdx % palette.size]
-                    val isSelected = origIdx == selectedIndex
-                    if (sweep > 0f) {
-                        if (isDonut) {
-                            drawArc(
-                                color = sliceColor,
-                                startAngle = startAngle,
-                                sweepAngle = maxOf(1f, sweep - 2f),
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = Stroke(width = if (isSelected) strokeW + 5.dp.toPx() else strokeW),
-                            )
-                        } else {
-                            drawArc(
-                                color = sliceColor,
-                                startAngle = startAngle,
-                                sweepAngle = maxOf(1f, sweep),
-                                useCenter = true,
-                                topLeft = Offset.Zero,
-                                size = size,
-                            )
-                            drawArc(
-                                color = colors.surface,
-                                startAngle = startAngle,
-                                sweepAngle = maxOf(1f, sweep),
-                                useCenter = true,
-                                topLeft = Offset.Zero,
-                                size = size,
-                                style = Stroke(width = if (isSelected) 3.dp.toPx() else 1.5.dp.toPx()),
-                            )
-                        }
                     }
-                    startAngle += (pt.primaryValue / total) * 360f * animProgress
                 }
-            }
 
-            if (isDonut) {
-                val activePt = points.getOrNull(selectedIndex)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 34.dp),
-                ) {
-                    Text(
-                        text = PersianFormatters.toPersianDigits(activePt?.label ?: centerTitle),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = activePt?.valueLabel ?: centerValue,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            nonZero.forEachIndexed { sliceIdx, (origIdx, pt) ->
-                val sliceColor = pt.colorOverride ?: palette[sliceIdx % palette.size]
-                val share = ((pt.primaryValue / total) * 100f).roundToInt()
-                val selected = origIdx == selectedIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) sliceColor.copy(alpha = 0.14f) else Color.Transparent)
-                        .clickable { onSelectIndex(origIdx) }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(sliceColor),
+                // Animated Chart Type Canvas Dispatch
+                AnimatedContent(
+                    targetState = effectiveType,
+                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+                    label = "chart_type_switch",
+                ) { activeType ->
+                    when (activeType) {
+                        KarbanChartType.BAR_3D -> Bar3DChartCanvas(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            showSecondary = effectiveStyle.showOvertimeOverlay,
+                            showGridLines = effectiveStyle.showGridLines,
+                            chartHeight = chartHeight,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            mutedColor = canvasMuted,
+                            gridColor = canvasGrid,
+                            isDarkCanvas = isDarkCanvas,
                         )
-                        Text(
-                            text = PersianFormatters.toPersianDigits(pt.label),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+
+                        KarbanChartType.PIE_3D -> PieOrDonut3DChartView(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            palette = slicePalette,
+                            isDonut = false,
+                            centerTitle = centerSummaryTitle,
+                            centerValue = centerSummaryValue,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            mutedColor = canvasMuted,
+                            glassInnerBg = canvasSurfaceTop,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.DONUT_3D -> PieOrDonut3DChartView(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            palette = slicePalette,
+                            isDonut = true,
+                            centerTitle = centerSummaryTitle,
+                            centerValue = centerSummaryValue,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            mutedColor = canvasMuted,
+                            glassInnerBg = canvasSurfaceTop,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.SURFACE_3D -> Surface3DChartCanvas(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            showGridLines = effectiveStyle.showGridLines,
+                            chartHeight = chartHeight,
+                            animProgress = animProgress,
+                            mutedColor = canvasMuted,
+                            gridColor = canvasGrid,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.RADAR -> RadarChartView(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            showSecondary = effectiveStyle.showOvertimeOverlay,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            mutedColor = canvasMuted,
+                            gridColor = canvasGrid,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.COMBINED_CHART -> CombinedBarLineChartCanvas(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            barStyle = effectiveStyle.barStyle,
+                            showGridLines = effectiveStyle.showGridLines,
+                            chartHeight = chartHeight,
+                            animProgress = animProgress,
+                            mutedColor = canvasMuted,
+                            gridColor = canvasGrid,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.GRADIENT_BAR -> GradientBarModernCanvas(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            barStyle = effectiveStyle.barStyle,
+                            showSecondary = effectiveStyle.showOvertimeOverlay,
+                            showGridLines = effectiveStyle.showGridLines,
+                            chartHeight = chartHeight,
+                            animProgress = animProgress,
+                            mutedColor = canvasMuted,
+                            gridColor = canvasGrid,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.SMOOTH_LINE -> SmoothLineOrAreaModernCanvas(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            filledArea = false,
+                            showSecondary = effectiveStyle.showOvertimeOverlay,
+                            showGridLines = effectiveStyle.showGridLines,
+                            chartHeight = chartHeight,
+                            animProgress = animProgress,
+                            mutedColor = canvasMuted,
+                            gridColor = canvasGrid,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.FILLED_AREA -> SmoothLineOrAreaModernCanvas(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            filledArea = true,
+                            showSecondary = effectiveStyle.showOvertimeOverlay,
+                            showGridLines = effectiveStyle.showGridLines,
+                            chartHeight = chartHeight,
+                            animProgress = animProgress,
+                            mutedColor = canvasMuted,
+                            gridColor = canvasGrid,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.CIRCULAR_PROGRESS -> CircularProgressModernView(
+                            totalPrimary = totalPrimary,
+                            targetValue = (progressTargetValue ?: maxOf(1f, totalPrimary)).coerceAtLeast(1f),
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            centerTitle = centerSummaryTitle,
+                            centerValue = centerSummaryValue,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            mutedColor = canvasMuted,
+                            trackColor = canvasTrack,
+                        )
+
+                        KarbanChartType.COMPACT_DONUT -> MultiSegmentDonutOrPieView(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            palette = slicePalette,
+                            isDonut = true,
+                            centerTitle = centerSummaryTitle,
+                            centerValue = centerSummaryValue,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            mutedColor = canvasMuted,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.PIE -> MultiSegmentDonutOrPieView(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            palette = slicePalette,
+                            isDonut = false,
+                            centerTitle = centerSummaryTitle,
+                            centerValue = centerSummaryValue,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            mutedColor = canvasMuted,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.HORIZONTAL_BAR -> HorizontalBarModernView(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            trackColor = canvasTrack,
+                            isDarkCanvas = isDarkCanvas,
+                        )
+
+                        KarbanChartType.RADIAL_RINGS -> RadialRingsModernView(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            palette = slicePalette,
+                            animProgress = animProgress,
+                            surfaceOnColor = canvasOnSurface,
+                            trackColor = canvasTrack,
+                        )
+
+                        KarbanChartType.MULTI_SERIES_COMPARISON -> MultiSeriesModernCanvas(
+                            points = points,
+                            selectedIndex = selectedIndex,
+                            onSelectIndex = { selectedIndex = it },
+                            primaryColor = resolvedPrimary,
+                            secondaryColor = resolvedSecondary,
+                            barStyle = effectiveStyle.barStyle,
+                            showGridLines = effectiveStyle.showGridLines,
+                            chartHeight = chartHeight,
+                            animProgress = animProgress,
+                            mutedColor = canvasMuted,
+                            gridColor = canvasGrid,
+                            isDarkCanvas = isDarkCanvas,
                         )
                     }
-                    Text(
-                        text = "${pt.valueLabel} (${PersianFormatters.toPersianDigits(share)}٪)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = sliceColor,
-                    )
                 }
             }
         }
     }
+
+    if (showZoomDialog) {
+        ChartZoomDialog(
+            chartTitle = chartTitle.ifBlank { primaryLegend },
+            periodLabel = periodLabel,
+            unitLabel = unitLabel,
+            chartType = proCheckedType,
+            points = points,
+            primaryLegend = primaryLegend,
+            secondaryLegend = secondaryLegend,
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor,
+            chartStyle = effectiveStyle,
+            isProUnlocked = isProUnlocked,
+            progressTargetValue = progressTargetValue,
+            centerSummaryTitle = centerSummaryTitle,
+            centerSummaryValue = centerSummaryValue,
+            onDismiss = { showZoomDialog = false },
+        )
+    }
 }
 
 @Composable
-private fun HorizontalBarListView(
-    points: List<ChartDataPoint>,
-    selectedIndex: Int,
-    onSelectIndex: (Int) -> Unit,
-    primaryColor: Color,
-    secondaryColor: Color,
-    animProgress: Float,
+private fun SuiteLegendDot(
+    color: Color,
+    label: String,
+    textColor: Color,
 ) {
-    val colors = LocalKarbanColors.current
-    val maxVal = maxOf(1f, points.maxOfOrNull { it.primaryValue } ?: 1f)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        points.forEachIndexed { idx, pt ->
-            val fraction = ((pt.primaryValue / maxVal) * animProgress).coerceIn(0f, 1f)
-            val barColor = pt.colorOverride ?: if (idx % 2 == 0) primaryColor else secondaryColor
-            val selected = idx == selectedIndex
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) barColor.copy(alpha = 0.10f) else Color.Transparent)
-                    .clickable { onSelectIndex(idx) }
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = PersianFormatters.toPersianDigits(pt.label),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = colors.onSurface,
-                    )
-                    Text(
-                        text = pt.valueLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = barColor,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(CircleShape)
-                        .background(colors.surfaceVariant),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .height(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(barColor, barColor.copy(alpha = 0.72f)),
-                                ),
-                            ),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RadialRingsView(
-    points: List<ChartDataPoint>,
-    selectedIndex: Int,
-    onSelectIndex: (Int) -> Unit,
-    palette: List<Color>,
-    animProgress: Float,
-) {
-    val colors = LocalKarbanColors.current
-    val ringPoints = points.take(5)
-    val maxVal = maxOf(1f, ringPoints.maxOfOrNull { it.primaryValue } ?: 1f)
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Canvas(modifier = Modifier.size(180.dp)) {
-            val strokeW = 11.dp.toPx()
-            val ringGap = 5.dp.toPx()
-            ringPoints.forEachIndexed { idx, pt ->
-                val inset = (idx * (strokeW + ringGap)) + strokeW / 2f
-                if (inset * 2 < size.minDimension - strokeW) {
-                    val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
-                    val topLeft = Offset(inset, inset)
-                    val ringColor = pt.colorOverride ?: palette[idx % palette.size]
-                    drawArc(
-                        color = colors.surfaceVariant,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
-                    )
-                    val sweep = ((pt.primaryValue / maxVal) * 340f * animProgress).coerceIn(0f, 340f)
-                    if (sweep > 0f) {
-                        drawArc(
-                            color = ringColor,
-                            startAngle = -90f,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(
-                                width = if (idx == selectedIndex) strokeW + 2.dp.toPx() else strokeW,
-                                cap = StrokeCap.Round,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ringPoints.forEachIndexed { idx, pt ->
-                val ringColor = pt.colorOverride ?: palette[idx % palette.size]
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelectIndex(idx) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(ringColor),
-                        )
-                        Text(
-                            text = PersianFormatters.toPersianDigits(pt.label),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurface,
-                        )
-                    }
-                    Text(
-                        text = pt.valueLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = ringColor,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChartAxisLabelsRow(
-    points: List<ChartDataPoint>,
-    selectedIndex: Int,
-    activeColor: Color,
-    defaultColor: Color,
-) {
-    val showEvery = when {
-        points.size > 20 -> 5
-        points.size > 10 -> 2
-        else -> 1
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        points.forEachIndexed { idx, pt ->
-            if (idx % showEvery == 0 || idx == points.lastIndex) {
-                Text(
-                    text = PersianFormatters.toPersianDigits(pt.label),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal,
-                    color = if (idx == selectedIndex) activeColor else defaultColor,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SuiteLegendDot(color: Color, label: String) {
-    val colors = LocalKarbanColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1269,7 +867,7 @@ private fun SuiteLegendDot(color: Color, label: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
+            color = textColor,
         )
     }
 }

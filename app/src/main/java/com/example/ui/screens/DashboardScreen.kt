@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -74,6 +76,7 @@ import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
+import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.PrayerKey
 import com.example.domain.model.ProAccessSource
 import com.example.domain.model.ProAccessStatus
@@ -85,6 +88,7 @@ import com.example.ui.components.ChartTypeSelectorRow
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.InAppUpdateBanner
+import com.example.ui.components.KarbanChartPresets
 import com.example.ui.components.KarbanChartType
 import com.example.ui.components.KarbanThemedCardSurface
 import com.example.ui.components.KarbanUnifiedChart
@@ -96,6 +100,7 @@ import com.example.ui.components.karbanThemedBorder
 import com.example.ui.state.DashboardUiState
 import com.example.ui.theme.LocalKarbanAppearance
 import com.example.ui.theme.LocalKarbanColors
+import com.example.ui.theme.karbanNumericTextStyle
 import com.example.update.RemoteUpdateInfo
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -136,6 +141,7 @@ fun DashboardScreen(
     onOpenReports: () -> Unit,
     onOpenSalarySettings: () -> Unit = {},
     onOpenProUpgrade: () -> Unit,
+    onUpdateChartStyle: ((ChartStyleSettings) -> ChartStyleSettings) -> Unit = {},
     onExitAppRequest: () -> Unit = {},
 ) {
     val colors = LocalKarbanColors.current
@@ -199,11 +205,22 @@ fun DashboardScreen(
         ).filter { it.normalMinutes > 0 || it.overtimeMinutes > 0 }
     }
 
+    val persistedWorkChart = KarbanChartPresets.resolveChartType(
+        uiState.settings.chartStyle.workTrendChartType,
+        KarbanChartType.BAR_3D,
+    )
+    val persistedFinancialChart = KarbanChartPresets.resolveChartType(
+        uiState.settings.chartStyle.financialChartType,
+        KarbanChartType.COMBINED_CHART,
+    )
+
     var salaryChartPeriod by remember { mutableStateOf(DashboardChartPeriod.WEEKLY) }
-    var salaryChartType by remember { mutableStateOf(KarbanChartType.GRADIENT_BAR) }
+    var salaryChartType by remember(isProUnlocked, persistedFinancialChart) {
+        mutableStateOf(if (isProUnlocked) persistedFinancialChart else KarbanChartType.GRADIENT_BAR)
+    }
     var freeWorkPeriod by remember { mutableStateOf(DashboardChartPeriod.WEEKLY) }
     var freeWorkChartType by remember { mutableStateOf(KarbanChartType.GRADIENT_BAR) }
-    var proChartType by remember { mutableStateOf(KarbanChartType.MULTI_SERIES_COMPARISON) }
+    var proChartType by remember(persistedWorkChart) { mutableStateOf(persistedWorkChart) }
     val freeChartTypes = remember { KarbanChartType.entries.filter { !it.requiresPro } }
 
     val recentRecords = remember(summary.records) {
@@ -291,18 +308,35 @@ fun DashboardScreen(
     ) {
         // Hero Card
         item {
+            val heroShape = RoundedCornerShape(appearance.cardCorner)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(appearance.cardCorner))
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = heroShape,
+                        ambientColor = colors.heroGradientStart.copy(alpha = 0.35f),
+                        spotColor = colors.heroGradientEnd.copy(alpha = 0.35f),
+                    )
+                    .clip(heroShape)
                     .background(
                         Brush.linearGradient(
                             colors = listOf(
                                 colors.heroGradientStart,
                                 colors.heroGradientMid,
                                 colors.heroGradientEnd,
-                            )
-                        )
+                            ),
+                        ),
+                    )
+                    .border(
+                        width = 1.15.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.42f),
+                                Color.White.copy(alpha = 0.08f),
+                            ),
+                        ),
+                        shape = heroShape,
                     )
                     .padding(20.dp),
             ) {
@@ -387,8 +421,13 @@ fun DashboardScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(
+                                width = 0.9.dp,
+                                color = Color.White.copy(alpha = 0.28f),
+                                shape = RoundedCornerShape(15.dp),
+                            )
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -702,10 +741,15 @@ fun DashboardScreen(
 
                         ChartTypeSelectorRow(
                             selectedType = salaryChartType,
-                            availableTypes = freeChartTypes,
-                            isProUnlocked = false,
-                            onSelectType = { salaryChartType = it },
-                            onLockedClick = {},
+                            availableTypes = if (isProUnlocked) KarbanChartPresets.FINANCIAL_TYPES else freeChartTypes,
+                            isProUnlocked = isProUnlocked,
+                            onSelectType = { picked ->
+                                salaryChartType = picked
+                                if (isProUnlocked) {
+                                    onUpdateChartStyle { it.copy(financialChartType = picked.name) }
+                                }
+                            },
+                            onLockedClick = onOpenProUpgrade,
                             testTagPrefix = "dashboard_salary_chart_type",
                         )
 
@@ -758,10 +802,13 @@ fun DashboardScreen(
                             primaryColor = colors.chartWork,
                             secondaryColor = colors.chartOvertime,
                             chartStyle = uiState.settings.chartStyle,
-                            isProUnlocked = false,
+                            isProUnlocked = isProUnlocked,
                             centerSummaryTitle = "برآورد $monthTitle",
                             centerSummaryValue = SalaryCalculator.formatCurrencyFa(monthEarnings.totalEarnings, currency),
                             emptyMessage = "در این بازه کارکرد تکمیل‌شده‌ای برای نمایش نمودار درآمد ثبت نشده است.",
+                            chartTitle = "نمودار برآورد درآمد (${salaryChartPeriod.labelFa})",
+                            periodLabel = monthTitle,
+                            unitLabel = currency,
                             testTagPrefix = "dashboard_salary_chart",
                         )
                     }
@@ -839,25 +886,41 @@ fun DashboardScreen(
                         selectedType = proChartType,
                         availableTypes = KarbanChartType.entries,
                         isProUnlocked = true,
-                        onSelectType = { proChartType = it },
+                        onSelectType = { picked ->
+                            proChartType = picked
+                            onUpdateChartStyle { it.copy(workTrendChartType = picked.name) }
+                        },
                         onLockedClick = onOpenProUpgrade,
                         testTagPrefix = "dashboard_pro_chart_type",
                     )
 
+                    val proPoints = remember(proChartType, weeklyBreakdown, summary, colors) {
+                        if (proChartType == KarbanChartType.RADAR) {
+                            listOf(
+                                ChartDataPoint("کارکرد", summary.totalWorkMinutes.toFloat(), 0f, PersianFormatters.formatDurationCompact(summary.totalWorkMinutes), colorOverride = colors.chartWork),
+                                ChartDataPoint("اضافه‌کاری", summary.totalOvertimeMinutes.toFloat(), 0f, PersianFormatters.formatDurationCompact(summary.totalOvertimeMinutes), colorOverride = colors.chartOvertime),
+                                ChartDataPoint("کسری", summary.totalShortageMinutes.toFloat(), 0f, PersianFormatters.formatDurationCompact(summary.totalShortageMinutes), colorOverride = colors.chartShortage),
+                                ChartDataPoint("تاخیر", summary.totalLatenessMinutes.toFloat(), 0f, PersianFormatters.formatDurationCompact(summary.totalLatenessMinutes), colorOverride = colors.chartLateness),
+                            )
+                        } else {
+                            weeklyBreakdown.mapIndexed { idx, w ->
+                                ChartDataPoint(
+                                    label = "هفته ${idx + 1}",
+                                    primaryValue = w.totalWorkMinutes.toFloat(),
+                                    secondaryValue = w.totalOvertimeMinutes.toFloat(),
+                                    valueLabel = PersianFormatters.formatDurationCompact(w.totalWorkMinutes),
+                                    secondaryLabel = if (w.totalOvertimeMinutes > 0) {
+                                        "اضافه‌کاری: ${PersianFormatters.formatDurationCompact(w.totalOvertimeMinutes)}"
+                                    } else "",
+                                )
+                            }
+                        }
+                    }
+
                     KarbanUnifiedChart(
                         chartType = proChartType,
-                        points = weeklyBreakdown.mapIndexed { idx, w ->
-                            ChartDataPoint(
-                                label = "هفته ${idx + 1}",
-                                primaryValue = w.totalWorkMinutes.toFloat(),
-                                secondaryValue = w.totalOvertimeMinutes.toFloat(),
-                                valueLabel = PersianFormatters.formatDurationCompact(w.totalWorkMinutes),
-                                secondaryLabel = if (w.totalOvertimeMinutes > 0) {
-                                    "اضافه‌کاری: ${PersianFormatters.formatDurationCompact(w.totalOvertimeMinutes)}"
-                                } else "",
-                            )
-                        },
-                        primaryLegend = "کارکرد هفتگی",
+                        points = proPoints,
+                        primaryLegend = if (proChartType == KarbanChartType.RADAR) "شاخص‌های ماه" else "کارکرد هفتگی",
                         secondaryLegend = "اضافه‌کاری",
                         primaryColor = colors.chartWork,
                         secondaryColor = colors.chartOvertime,
@@ -865,12 +928,15 @@ fun DashboardScreen(
                         isProUnlocked = true,
                         centerSummaryTitle = "تحقق هدف",
                         centerSummaryValue = "${PersianFormatters.toPersianDigits((targetRatio * 100f).roundToInt())}٪",
+                        chartTitle = if (proChartType == KarbanChartType.RADAR) "تحلیل راداری عملکرد ماه" else "روند هفتگی کارکرد و اضافه‌کاری",
+                        periodLabel = monthTitle,
+                        unitLabel = "ساعت و دقیقه",
                         testTagPrefix = "dashboard_pro_unified_chart",
                     )
                 } else {
                     ProFeatureLockedCard(
-                        title = "داشبورد تحلیلی و نمودارهای پیشرفته",
-                        description = "مشاهده نمودارهای افقی، پای، حلقه‌ای، مقایسه‌ای و شاخص بهره‌وری با ارتقا به نسخه حرفه‌ای",
+                        title = "داشبورد تحلیلی و نمودارهای سه‌بعدی حرفه‌ای",
+                        description = "مشاهده نمودارهای سه‌بعدی (میله‌ای، دایره‌ای، حلقه‌ای و سطحی)، راداری، ترکیبی و شاخص بهره‌وری با ارتقا به نسخه حرفه‌ای",
                         onUpgradeClick = onOpenProUpgrade,
                     )
                 }
@@ -1004,8 +1070,7 @@ fun DashboardScreen(
                                 }
                                 Text(
                                     text = item.value,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
+                                    style = karbanNumericTextStyle(MaterialTheme.typography.titleLarge, FontWeight.ExtraBold),
                                     color = colors.onSurface,
                                 )
                                 Text(

@@ -63,6 +63,7 @@ import com.example.domain.jalali.JALALI_MONTH_NAMES
 import com.example.domain.jalali.PersianFormatters
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
+import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.MonthlyPayrollRecord
 import com.example.domain.model.MonthlyReportSummary
 import com.example.domain.model.RecordType
@@ -73,6 +74,7 @@ import com.example.ui.components.ChartDataPoint
 import com.example.ui.components.ChartTypeSelectorRow
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.KarbanChartPresets
 import com.example.ui.components.KarbanChartType
 import com.example.ui.components.KarbanUnifiedChart
 import com.example.ui.components.ProBadgeChip
@@ -116,6 +118,7 @@ fun ReportsScreen(
     onOpenSalarySettings: () -> Unit = {},
     onOpenPayrollTab: () -> Unit = {},
     onOpenProUpgrade: () -> Unit,
+    onUpdateChartStyle: ((ChartStyleSettings) -> ChartStyleSettings) -> Unit = {},
     onEditRecord: (AttendanceRecord) -> Unit,
     onDeleteRecord: (Long) -> Unit,
 ) {
@@ -123,7 +126,19 @@ fun ReportsScreen(
     val appearance = LocalKarbanAppearance.current
     var activeFilter by remember { mutableStateOf(ReportFilter.ALL) }
     var periodView by remember { mutableStateOf(ReportPeriodView.MONTHLY) }
-    var proChartType by remember { mutableStateOf(KarbanChartType.GRADIENT_BAR) }
+    val persistedTrendType = KarbanChartPresets.resolveChartType(
+        uiState.settings.chartStyle.workTrendChartType,
+        KarbanChartType.BAR_3D,
+    )
+    val persistedBreakdownType = KarbanChartPresets.resolveChartType(
+        uiState.settings.chartStyle.breakdownChartType,
+        KarbanChartType.DONUT_3D,
+    )
+    var proChartType by remember(periodView, persistedTrendType, persistedBreakdownType) {
+        mutableStateOf(
+            if (periodView == ReportPeriodView.MONTHLY) persistedBreakdownType else persistedTrendType,
+        )
+    }
     var pendingDelete by remember { mutableStateOf<AttendanceRecord?>(null) }
 
     val summary = uiState.summary
@@ -321,10 +336,14 @@ fun ReportsScreen(
                 settings = uiState.settings,
                 salarySnapshots = salarySnapshots,
                 monthlyPayroll = matchingSavedPayroll,
+                monthlyPayrolls = monthlyPayrolls,
+                isProUnlocked = isProUnlocked,
                 collapsedCards = collapsedCards,
                 onToggleCardCollapsed = onToggleCardCollapsed,
                 onOpenSalarySettings = onOpenSalarySettings,
                 onOpenPayrollTab = onOpenPayrollTab,
+                onOpenProUpgrade = onOpenProUpgrade,
+                onUpdateChartStyle = onUpdateChartStyle,
             )
         }
 
@@ -342,6 +361,7 @@ fun ReportsScreen(
                 collapsedCards = collapsedCards,
                 onToggleCardCollapsed = onToggleCardCollapsed,
                 onOpenProUpgrade = onOpenProUpgrade,
+                onUpdateChartStyle = onUpdateChartStyle,
             )
         }
 
@@ -404,7 +424,14 @@ fun ReportsScreen(
                             selectedType = proChartType,
                             availableTypes = KarbanChartType.entries,
                             isProUnlocked = true,
-                            onSelectType = { proChartType = it },
+                            onSelectType = { picked ->
+                                proChartType = picked
+                                if (periodView == ReportPeriodView.MONTHLY) {
+                                    onUpdateChartStyle { it.copy(breakdownChartType = picked.name) }
+                                } else {
+                                    onUpdateChartStyle { it.copy(workTrendChartType = picked.name) }
+                                }
+                            },
                             onLockedClick = onOpenProUpgrade,
                             testTagPrefix = "reports_pro_chart_type",
                         )
@@ -428,6 +455,9 @@ fun ReportsScreen(
                                     secondaryColor = colors.chartOvertime,
                                     chartStyle = uiState.settings.chartStyle,
                                     isProUnlocked = true,
+                                    chartTitle = "روند روزانه کارکرد و اضافه‌کاری",
+                                    periodLabel = periodTitle,
+                                    unitLabel = "ساعت و دقیقه",
                                     testTagPrefix = "reports_pro_daily_chart",
                                 )
                             }
@@ -449,6 +479,9 @@ fun ReportsScreen(
                                     secondaryColor = colors.chartOvertime,
                                     chartStyle = uiState.settings.chartStyle,
                                     isProUnlocked = true,
+                                    chartTitle = "تحلیل هفتگی حضور و اضافه‌کاری",
+                                    periodLabel = periodTitle,
+                                    unitLabel = "ساعت و دقیقه",
                                     testTagPrefix = "reports_pro_weekly_chart",
                                 )
                                 HorizontalDivider(color = colors.outlineVariant)
@@ -510,6 +543,11 @@ fun ReportsScreen(
                                     secondaryColor = colors.chartOvertime,
                                     chartStyle = uiState.settings.chartStyle,
                                     isProUnlocked = true,
+                                    centerSummaryTitle = "مجموع ماه",
+                                    centerSummaryValue = PersianFormatters.formatDurationCompact(summary.totalWorkMinutes),
+                                    chartTitle = "تفکیک و مقایسه شاخص‌های ماه",
+                                    periodLabel = periodTitle,
+                                    unitLabel = "ساعت و دقیقه",
                                     testTagPrefix = "reports_pro_monthly_chart",
                                 )
                             }
