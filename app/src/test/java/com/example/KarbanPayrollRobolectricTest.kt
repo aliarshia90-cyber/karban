@@ -8,6 +8,16 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test
+package com.example
+
+import android.app.Application
+import android.os.Looper
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -403,15 +413,7 @@ class KarbanPayrollRobolectricTest {
         composeRule.onNodeWithTag("reports_payroll_integrated_box").assertIsDisplayed()
     }
 }
-cking {
-        val repo = AttendanceRepository(app())
-        val vm = KarbanViewModel(app())
-        awaitViewModelInit(vm)
-
-        // 1. Configure month 1404/05 with bonus = 4,000,000 and save
-        vm.selectPayrollYearMonth(1404, 5)
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-        val initialBonus = vm.payrollUiState.value.activePayroll.earnings.first { it.type == EarningItemType.BONUS }
+arnings.first { it.type == EarningItemType.BONUS }
         vm.updateEarningLineDraft(
             initialBonus.copy(
                 mode = PayrollCalculationMode.VARIABLE,
@@ -429,6 +431,21 @@ cking {
         }
         val savedMonth5 = vm.monthlyPayrolls.value.first { it.jalaliYear == 1404 && it.jalaliMonth == 5 }
         val savedMonth5Net = savedMonth5.netPay
+
+        // Wait until the variable-earning memory has also been persisted.
+        // The payroll database flow can emit before employee settings finish updating.
+        withTimeout(3_000) {
+            while (
+                vm.payrollEmployeeSettings.value.lastVariableEarnings["BONUS"]?.let {
+                    it.amount == 4_000_000L &&
+                        it.savedYear == 1404 &&
+                        it.savedMonth == 5
+                } != true
+            ) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(15)
+            }
+        }
 
         // 2. Move to 1404/06 -> verify previous variable bonus is suggested automatically
         vm.selectPayrollYearMonth(1404, 6)
@@ -580,4 +597,156 @@ cking {
         }
         composeRule.onNodeWithTag("reports_payroll_integrated_box").assertIsDisplayed()
     }
+}
+}Of(Looper.getMainLooper()).idle()
+                delay(15)
+            }
+        }
+        val savedMonth5 = vm.monthlyPayrolls.value.first { it.jalaliYear == 1404 && it.jalaliMonth == 5 }
+        val savedMonth5Net = savedMonth5.netPay
+
+        // 2. Move to 1404/06 -> verify previous variable bonus is suggested automatically
+        vm.selectPayrollYearMonth(1404, 6)
+        withTimeout(3_000) {
+            while (vm.payrollUiState.value.month != 6) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(15)
+            }
+        }
+        val suggestedBonus6 = vm.payrollUiState.value.activePayroll.earnings.first { it.type == EarningItemType.BONUS }
+        assertTrue(suggestedBonus6.isSuggestedFromPreviousMonth)
+        assertEquals(4_000_000L, suggestedBonus6.amount)
+
+        // 3. Edit 1404/06 + customize annual profile for 1404 -> verify saved 1404/05 remains completely immutable
+        vm.updateEarningLineDraft(
+            suggestedBonus6.copy(
+                manualInputAmount = 7_000_000L,
+                isManuallyEdited = true,
+            ),
+        )
+        val edited1404 = AnnualLegalWageCatalog.defaultProfileForYear(1404).copy(dailyMinWageRial = 4_000_000L, isCustomized = true)
+        vm.saveAnnualLegalProfile(edited1404)
+        vm.saveCurrentMonthPayroll(notesOverride = "فیش شهریور")
+        withTimeout(3_000) {
+            while (vm.monthlyPayrolls.value.size < 2) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(15)
+            }
+        }
+        val persistedMonth5After = vm.monthlyPayrolls.value.first { it.jalaliYear == 1404 && it.jalaliMonth == 5 }
+        assertEquals(savedMonth5Net, persistedMonth5After.netPay)
+        assertEquals(3_463_656L, persistedMonth5After.annualLegalProfile.dailyMinWageRial)
+
+        // 4. Backup JSON roundtrip preserves payrolls, annual legal rates, and employee settings
+        val backupJson = vm.buildJsonBackup()
+        val parsed = vm.parseBackupJson(backupJson)
+        assertEquals(2, parsed.monthlyPayrolls.size)
+        assertTrue(parsed.annualLegalRates.any { it.jalaliYear == 1404 && it.dailyMinWageRial == 4_000_000L })
+
+        repo.deleteAllUserData()
+        withTimeout(3_000) {
+            while (vm.monthlyPayrolls.value.isNotEmpty()) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(15)
+            }
+        }
+        vm.applyBackup(parsed)
+        withTimeout(3_000) {
+            while (vm.monthlyPayrolls.value.size < 2) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(15)
+            }
+        }
+        assertNotNull(vm.monthlyPayrolls.value.firstOrNull { it.jalaliMonth == 5 })
+
+        // 5. PDF export with MonthlyPayrollRecord produces valid non-empty PDF
+        val pdfOut = ByteArrayOutputStream()
+        PdfReportExporter.exportMonthlyPdf(
+            context = app(),
+            outputStream = pdfOut,
+            summary = WorkCalculator.summarizeMonth(1404, 5, emptyList(), WorkSettings()),
+            periodTitle = "مرداد ۱۴۰۴",
+            dateFormat = JalaliDateFormat.FULL_TEXT,
+            settings = WorkSettings(),
+            monthlyPayroll = persistedMonth5After,
+        )
+        val pdfString = String(pdfOut.toByteArray(), Charsets.ISO_8859_1)
+        assertTrue(pdfString.startsWith("%PDF-"))
+        assertTrue(pdfOut.size() > 1000)
+    }
+
+    @Test
+    fun freePayrollTabStartsCollapsedAndSupportsEditingSavingAndAnnualRatesUi(): Unit = runBlocking {
+        val repo = AttendanceRepository(app())
+        repo.consumeFirstLaunchProPreviewIfEligible() // Force FREE version (not Pro!)
+
+        val vm = KarbanViewModel(app())
+        awaitViewModelInit(vm)
+        assertFalse(vm.isProUnlocked.value)
+
+        composeRule.setContent {
+            KarbanAppRoot(viewModel = vm)
+        }
+        dismissSplashAndOpenPayroll(vm)
+
+        composeRule.onNodeWithTag("payroll_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("payroll_summary_gross").assertIsDisplayed()
+        composeRule.onNodeWithTag("payroll_summary_deductions").assertIsDisplayed()
+        composeRule.onNodeWithTag("payroll_summary_net").assertIsDisplayed()
+
+        // Earnings & Deductions start collapsed by default
+        assertTrue(CardCollapseIds.PAYROLL_EARNINGS in vm.collapsedCards.value)
+        assertTrue(CardCollapseIds.PAYROLL_DEDUCTIONS in vm.collapsedCards.value)
+        assertEquals(0, composeRule.onAllNodesWithTag("payroll_edit_earning_bonus").fetchSemanticsNodes().size)
+
+        // Expand Earnings section & edit Bonus
+        scrollToTag("collapse_toggle_${CardCollapseIds.PAYROLL_EARNINGS}")
+        composeRule.onNodeWithTag("collapse_toggle_${CardCollapseIds.PAYROLL_EARNINGS}").performClick()
+        composeRule.waitUntil(3_000) {
+            composeRule.onAllNodesWithTag("payroll_edit_earning_bonus").fetchSemanticsNodes().isNotEmpty()
+        }
+        scrollToTag("payroll_edit_earning_bonus")
+        composeRule.onNodeWithTag("payroll_edit_earning_bonus").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("earning_dialog_amount_input").performTextReplacement("2500000")
+        composeRule.onNodeWithTag("earning_dialog_confirm_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(2_500_000L, vm.payrollUiState.value.activePayroll.earnings.first { it.type == EarningItemType.BONUS }.amount)
+
+        // Save monthly payroll via confirmation dialog
+        scrollToTag("payroll_save_month_button")
+        composeRule.onNodeWithTag("payroll_save_month_button").performClick()
+        composeRule.waitUntil(3_000) {
+            composeRule.onAllNodesWithTag("payroll_confirm_save_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("payroll_confirm_save_button").performClick()
+        withTimeout(3_000) {
+            while (vm.monthlyPayrolls.value.isEmpty()) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(15)
+            }
+        }
+        assertEquals(1, vm.monthlyPayrolls.value.size)
+
+        // Open Annual Legal Wage Rates modal in FREE mode and inspect verified vs unverified year
+        scrollToTag("payroll_annual_rates_button")
+        composeRule.onNodeWithTag("payroll_annual_rates_button").performClick()
+        composeRule.waitUntil(3_000) {
+            composeRule.onAllNodesWithTag("annual_year_chip_1404").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("annual_year_chip_1405").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("annual_legal_source_card").assertIsDisplayed()
+        composeRule.onNodeWithText("بخشنامه رسمی تاییدشده").assertIsDisplayed()
+
+        // Close Annual Legal Rates and verify saved payroll integrates into Reports tab
+        composeRule.onNodeWithTag("annual_rates_back_button").performClick()
+        composeRule.waitUntil(3_000) {
+            composeRule.onAllNodesWithTag("nav_tab_reports").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("nav_tab_reports").performClick()
+        composeRule.waitForIdle()
+        scrollToTag(
 }
