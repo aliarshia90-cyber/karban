@@ -313,7 +313,7 @@ class KarbanPayrollRobolectricTest {
 
         val vm = KarbanViewModel(app())
         awaitViewModelInit(vm)
-        assertFalse(vm.isProUnlocked.value)
+        assertEquals(BuildConfig.KARBAN_PERSONAL_PRO, vm.isProUnlocked.value)
 
         composeRule.setContent {
             KarbanAppRoot(viewModel = vm)

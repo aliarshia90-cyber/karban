@@ -144,19 +144,18 @@ class BillingAndProUnitTest {
     }
 
     @Test
-    fun proAccessStatusSeparatesPreviewPurchaseDebugAndLockedStates() {
+    fun proAccessStatusSeparatesPersonalPurchaseDebugAndLockedStates() {
         val locked = ProAccessStatus(
             hasPurchasedPro = false,
-            isOneTimePreviewActive = false,
+            isPersonalBuild = false,
             isDebugOverrideActive = false,
-            isPreviewConsumed = true,
         )
         assertFalse(locked.isProAccessible)
         assertEquals(ProAccessSource.NONE, locked.accessSource)
 
-        val preview = locked.copy(isOneTimePreviewActive = true)
-        assertTrue(preview.isProAccessible)
-        assertEquals(ProAccessSource.ONE_TIME_PREVIEW, preview.accessSource)
+        val personal = locked.copy(isPersonalBuild = true)
+        assertTrue(personal.isProAccessible)
+        assertEquals(ProAccessSource.PERSONAL_BUILD, personal.accessSource)
 
         val debug = locked.copy(isDebugOverrideActive = true)
         assertTrue(debug.isProAccessible)
@@ -164,9 +163,8 @@ class BillingAndProUnitTest {
 
         val playPurchased = ProAccessStatus(
             hasPurchasedPro = true,
-            isOneTimePreviewActive = false,
+            isPersonalBuild = false,
             isDebugOverrideActive = false,
-            isPreviewConsumed = true,
             entitlement = ProEntitlement(
                 isProUnlocked = true,
                 source = PlayPurchaseEvaluator.SOURCE_GOOGLE_PLAY,
@@ -177,9 +175,8 @@ class BillingAndProUnitTest {
 
         val bazaarPurchased = ProAccessStatus(
             hasPurchasedPro = true,
-            isOneTimePreviewActive = false,
+            isPersonalBuild = false,
             isDebugOverrideActive = false,
-            isPreviewConsumed = true,
             entitlement = ProEntitlement(
                 isProUnlocked = true,
                 source = com.example.billing.BazaarPurchaseEvaluator.SOURCE_CAFE_BAZAAR,
@@ -187,6 +184,73 @@ class BillingAndProUnitTest {
         )
         assertTrue(bazaarPurchased.isProAccessible)
         assertEquals(ProAccessSource.BAZAAR_BILLING_PURCHASE, bazaarPurchased.accessSource)
+    }
+
+    @Test
+    fun resolveProAccessStatusEnforcesPublicPersonalReleaseAndEntitlementPreservationRules() {
+        val bazaarEntitlement = ProEntitlementVerifier.createVerifiedEntitlement(
+            productId = "karban_pro_lifetime",
+            orderId = "BZ-TEST-777",
+            purchaseToken = "bz-token-777",
+            purchasedAtMillis = 1_750_000_000_000L,
+            source = com.example.billing.BazaarPurchaseEvaluator.SOURCE_CAFE_BAZAAR,
+        )
+
+        // 1. PUBLIC without valid purchase remains non-Pro
+        val publicUnpurchased = ProEntitlementVerifier.resolveProAccessStatus(
+            entitlement = ProEntitlement(),
+            isPersonalBuild = false,
+            isDebugBuild = false,
+            isDebugOverrideRequested = false,
+        )
+        assertFalse(publicUnpurchased.isProAccessible)
+        assertEquals(ProAccessSource.NONE, publicUnpurchased.accessSource)
+
+        // 2. PUBLIC with valid verified Bazaar purchase gets Pro
+        val publicPurchased = ProEntitlementVerifier.resolveProAccessStatus(
+            entitlement = bazaarEntitlement,
+            isPersonalBuild = false,
+            isDebugBuild = false,
+            isDebugOverrideRequested = false,
+        )
+        assertTrue(publicPurchased.isProAccessible)
+        assertTrue(publicPurchased.hasPurchasedPro)
+        assertEquals(ProAccessSource.BAZAAR_BILLING_PURCHASE, publicPurchased.accessSource)
+
+        // 3. PERSONAL gets permanent Pro access without a purchase
+        val personalNoPurchase = ProEntitlementVerifier.resolveProAccessStatus(
+            entitlement = ProEntitlement(),
+            isPersonalBuild = true,
+            isDebugBuild = false,
+            isDebugOverrideRequested = false,
+        )
+        assertTrue(personalNoPurchase.isProAccessible)
+        assertTrue(personalNoPurchase.isPersonalBuild)
+        assertFalse(personalNoPurchase.hasPurchasedPro)
+        assertEquals(ProAccessSource.PERSONAL_BUILD, personalNoPurchase.accessSource)
+
+        // 4. DEBUG_OVERRIDE cannot unlock Pro in release builds
+        val releaseDebugOverrideAttempt = ProEntitlementVerifier.resolveProAccessStatus(
+            entitlement = ProEntitlement(),
+            isPersonalBuild = false,
+            isDebugBuild = false,
+            isDebugOverrideRequested = true,
+        )
+        assertFalse(releaseDebugOverrideAttempt.isDebugOverrideActive)
+        assertFalse(releaseDebugOverrideAttempt.isProAccessible)
+        assertEquals(ProAccessSource.NONE, releaseDebugOverrideAttempt.accessSource)
+
+        // 5. PERSONAL preserves existing Bazaar entitlement data untouched
+        val personalWithExistingBazaar = ProEntitlementVerifier.resolveProAccessStatus(
+            entitlement = bazaarEntitlement,
+            isPersonalBuild = true,
+            isDebugBuild = false,
+            isDebugOverrideRequested = false,
+        )
+        assertTrue(personalWithExistingBazaar.isProAccessible)
+        assertTrue(personalWithExistingBazaar.hasPurchasedPro)
+        assertEquals(ProAccessSource.PERSONAL_BUILD, personalWithExistingBazaar.accessSource)
+        assertEquals(bazaarEntitlement, personalWithExistingBazaar.entitlement)
     }
 
     @Test

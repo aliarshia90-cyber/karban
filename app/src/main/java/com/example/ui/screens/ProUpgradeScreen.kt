@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Info
@@ -87,8 +86,8 @@ fun ProUpgradeScreen(
     val activity = context.findActivity()
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
+    val isPersonalBuild = proStatus.isPersonalBuild
     val isPurchased = proStatus.hasPurchasedPro
-    val isPreview = proStatus.accessSource == ProAccessSource.ONE_TIME_PREVIEW
     val isDebugOverride = proStatus.accessSource == ProAccessSource.DEBUG_OVERRIDE
     val isAnyProActive = proStatus.isProAccessible
     val isBazaarStore = billingState.store == BillingStore.CAFE_BAZAAR
@@ -137,7 +136,7 @@ fun ProUpgradeScreen(
                     },
                     title = {
                         Text(
-                            text = "کاربان حرفه‌ای (Pro)",
+                            text = if (isPersonalBuild) "امکانات نسخه شخصی" else "کاربان حرفه‌ای (Pro)",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
@@ -189,8 +188,7 @@ fun ProUpgradeScreen(
                                 ) {
                                     Icon(
                                         imageVector = when {
-                                            isPurchased -> Icons.Filled.Verified
-                                            isPreview -> Icons.Filled.AutoAwesome
+                                            isPersonalBuild || isPurchased -> Icons.Filled.Verified
                                             else -> Icons.Filled.WorkspacePremium
                                         },
                                         contentDescription = null,
@@ -201,8 +199,8 @@ fun ProUpgradeScreen(
                                 Column {
                                     Text(
                                         text = when {
+                                            isPersonalBuild -> "نسخه شخصی با دسترسی دائمی فعال است"
                                             isPurchased -> "نسخه حرفه‌ای دائمی فعال است"
-                                            isPreview -> "پیش‌نمایش یک‌بارمصرف نسخه حرفه‌ای"
                                             isDebugOverride -> "حالت آزمایشی توسعه‌دهنده (Debug)"
                                             else -> "ارتقا به کاربان حرفه‌ای"
                                         },
@@ -212,10 +210,10 @@ fun ProUpgradeScreen(
                                     )
                                     Text(
                                         text = when {
+                                            isPersonalBuild ->
+                                                "تمامی ${PersianFormatters.toPersianDigits(ProFeature.entries.size)} قابلیت حرفه‌ای در این بیلد شخصی به‌صورت دائمی فعال هستند."
                                             isPurchased ->
                                                 "تمامی ${PersianFormatters.toPersianDigits(ProFeature.entries.size)} قابلیت حرفه‌ای با مجوز $purchasedStoreName به‌صورت دائمی فعال هستند."
-                                            isPreview ->
-                                                "این پیش‌نمایش موقت فقط در همین اولین نشست باز است؛ خرید دائمی محسوب نمی‌شود و با بستن برنامه قفل می‌شود."
                                             isDebugOverride ->
                                                 "دسترسی موقت صرفاً از طریق ابزار آزمایشی بیلد Debug فعال است."
                                             else ->
@@ -231,7 +229,7 @@ fun ProUpgradeScreen(
                                 }
                             }
 
-                            if (isPurchased && proStatus.entitlement.orderId.isNotBlank()) {
+                            if (!isPersonalBuild && isPurchased && proStatus.entitlement.orderId.isNotBlank()) {
                                 val orderLabel = if (isPurchasedFromBazaar) {
                                     "شناسه سفارش کافه‌بازار"
                                 } else {
@@ -255,7 +253,8 @@ fun ProUpgradeScreen(
                     }
                 }
 
-                // Billing Actions & Config Status
+                // Billing Actions & Config Status (hidden in PERSONAL build)
+                if (!isPersonalBuild) {
                 item {
                     KarbanThemedCardSurface(
                         modifier = Modifier.fillMaxWidth(),
@@ -415,10 +414,15 @@ fun ProUpgradeScreen(
                         }
                     }
                 }
+                }
 
                 item {
                     Text(
-                        text = "امکانات نسخه حرفه‌ای (${ProFeature.entries.size} قابلیت کامل)",
+                        text = if (isPersonalBuild) {
+                            "امکانات فعال نسخه شخصی (${ProFeature.entries.size} قابلیت کامل)"
+                        } else {
+                            "امکانات نسخه حرفه‌ای (${ProFeature.entries.size} قابلیت کامل)"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = colors.onSurface,

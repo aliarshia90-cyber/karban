@@ -499,7 +499,11 @@ class BazaarBillingRobolectricTest {
         val status = vm.proAccessStatus.value
         assertTrue(status.hasPurchasedPro)
         assertTrue(status.isProAccessible)
-        assertEquals(ProAccessSource.BAZAAR_BILLING_PURCHASE, status.accessSource)
+        assertEquals(
+            if (BuildConfig.KARBAN_PERSONAL_PRO) ProAccessSource.PERSONAL_BUILD else ProAccessSource.BAZAAR_BILLING_PURCHASE,
+            status.accessSource,
+        )
+        assertEquals(BazaarPurchaseEvaluator.SOURCE_CAFE_BAZAAR, status.entitlement.source)
         assertEquals("BZ-PERSIST-99", status.entitlement.orderId)
     }
 

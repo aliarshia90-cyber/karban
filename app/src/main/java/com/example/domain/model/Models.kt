@@ -189,7 +189,7 @@ enum class ProFeature(
 
 enum class ProAccessSource {
     NONE,
-    ONE_TIME_PREVIEW,
+    PERSONAL_BUILD,
     PLAY_BILLING_PURCHASE,
     BAZAAR_BILLING_PURCHASE,
     DEBUG_OVERRIDE,
@@ -197,22 +197,21 @@ enum class ProAccessSource {
 
 data class ProAccessStatus(
     val hasPurchasedPro: Boolean = false,
-    val isOneTimePreviewActive: Boolean = false,
+    val isPersonalBuild: Boolean = false,
     val isDebugOverrideActive: Boolean = false,
-    val isPreviewConsumed: Boolean = false,
     val entitlement: ProEntitlement = ProEntitlement(),
 ) {
     val isProAccessible: Boolean
-        get() = hasPurchasedPro || isOneTimePreviewActive || isDebugOverrideActive
+        get() = isPersonalBuild || hasPurchasedPro || isDebugOverrideActive
 
     val accessSource: ProAccessSource
         get() = when {
+            isPersonalBuild -> ProAccessSource.PERSONAL_BUILD
             hasPurchasedPro -> when (entitlement.source) {
                 "bazaar", "cafe_bazaar" -> ProAccessSource.BAZAAR_BILLING_PURCHASE
                 else -> ProAccessSource.PLAY_BILLING_PURCHASE
             }
             isDebugOverrideActive -> ProAccessSource.DEBUG_OVERRIDE
-            isOneTimePreviewActive -> ProAccessSource.ONE_TIME_PREVIEW
             else -> ProAccessSource.NONE
         }
 }

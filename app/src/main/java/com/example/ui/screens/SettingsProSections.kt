@@ -1742,20 +1742,20 @@ fun UpdateAndProStatusSection(
     val isBazaarStore = BillingStore.fromConfig() == BillingStore.CAFE_BAZAAR
     val featureCountFa = PersianFormatters.toPersianDigits(ProFeature.entries.size)
     val titleText = when (proStatus.accessSource) {
+        ProAccessSource.PERSONAL_BUILD -> "نسخه شخصی کاربان با دسترسی کامل فعال است"
         ProAccessSource.PLAY_BILLING_PURCHASE,
         ProAccessSource.BAZAAR_BILLING_PURCHASE,
         -> "نسخه حرفه‌ای دائمی کاربان فعال است"
-        ProAccessSource.ONE_TIME_PREVIEW -> "پیش‌نمایش یک‌بارمصرف نسخه حرفه‌ای فعال است"
         ProAccessSource.DEBUG_OVERRIDE -> "دسترسی آزمایشی نسخه حرفه‌ای (Debug)"
         ProAccessSource.NONE -> "ارتقا به کاربان حرفه‌ای (Pro)"
     }
     val subtitleText = when (proStatus.accessSource) {
+        ProAccessSource.PERSONAL_BUILD ->
+            "تمامی $featureCountFa قابلیت پیشرفته کاربان از جمله پوسته‌ها، فونت‌ها، نمودارها، PDF، اکسل و قفل امنیتی به‌صورت دائمی در این بیلد شخصی فعال هستند."
         ProAccessSource.PLAY_BILLING_PURCHASE ->
             "تمامی $featureCountFa قابلیت پیشرفته کاربان از جمله پوسته‌ها، فونت‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید گوگل‌پلی فعال هستند."
         ProAccessSource.BAZAAR_BILLING_PURCHASE ->
             "تمامی $featureCountFa قابلیت پیشرفته کاربان از جمله پوسته‌ها، فونت‌ها، نمودارها، PDF، اکسل و قفل امنیتی با خرید کافه‌بازار فعال هستند."
-        ProAccessSource.ONE_TIME_PREVIEW ->
-            "در حال آزمایش موقت تمام قابلیت‌های حرفه‌ای در اولین اجرا هستید. این پیش‌نمایش موقت است و خرید دائمی محسوب نمی‌شود."
         ProAccessSource.DEBUG_OVERRIDE ->
             "تست تمام امکانات حرفه‌ای از طریق گزینه توسعه‌دهنده (فقط در بیلد Debug) فعال است."
         ProAccessSource.NONE ->
@@ -1777,7 +1777,7 @@ fun UpdateAndProStatusSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = if (proStatus.hasPurchasedPro) Icons.Filled.Verified else Icons.Filled.WorkspacePremium,
+                    imageVector = if (proStatus.isPersonalBuild || proStatus.hasPurchasedPro) Icons.Filled.Verified else Icons.Filled.WorkspacePremium,
                     contentDescription = null,
                     tint = colors.proGold,
                     modifier = Modifier.size(20.dp),
@@ -1800,7 +1800,7 @@ fun UpdateAndProStatusSection(
                 onClick = onOpenProUpgrade,
                 shape = RoundedCornerShape(appearance.buttonCorner),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (proStatus.hasPurchasedPro) colors.primary else colors.proGold,
+                    containerColor = if (proStatus.isPersonalBuild || proStatus.hasPurchasedPro) colors.primary else colors.proGold,
                     contentColor = Color.White,
                 ),
                 modifier = Modifier
@@ -1816,10 +1816,10 @@ fun UpdateAndProStatusSection(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = when (proStatus.accessSource) {
+                        ProAccessSource.PERSONAL_BUILD -> "فهرست امکانات فعال نسخه شخصی"
                         ProAccessSource.PLAY_BILLING_PURCHASE,
                         ProAccessSource.BAZAAR_BILLING_PURCHASE,
                         -> "مدیریت وضعیت نسخه حرفه‌ای"
-                        ProAccessSource.ONE_TIME_PREVIEW -> "خرید دائمی یا مشاهده جزئیات پیش‌نمایش"
                         ProAccessSource.DEBUG_OVERRIDE -> "مدیریت خرید نسخه حرفه‌ای (Pro)"
                         ProAccessSource.NONE -> "مشاهده و خرید نسخه حرفه‌ای"
                     },

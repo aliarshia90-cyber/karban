@@ -43,7 +43,7 @@ class KarbanAlarmReceiver : BroadcastReceiver() {
                 val repo = AttendanceRepository(context)
                 val settings = repo.getSettings()
                 val alarms = repo.getCustomAlarms()
-                val isPro = ProEntitlementVerifier.isEntitlementValid(repo.getProEntitlement())
+                val isPro = ProEntitlementVerifier.isProAccessActive(repo.getProEntitlement())
                 KarbanAlarmScheduler.rescheduleAll(context, settings, alarms, isPro)
             } finally {
                 pendingResult.finish()

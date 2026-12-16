@@ -734,7 +734,11 @@ private fun KarbanShell(viewModel: KarbanViewModel) {
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.WorkspacePremium,
-                                contentDescription = if (isProUnlocked) "نسخه حرفه‌ای فعال" else "ارتقا به نسخه حرفه‌ای",
+                                contentDescription = when {
+                                    proAccessStatus.isPersonalBuild -> "امکانات نسخه شخصی فعال"
+                                    isProUnlocked -> "نسخه حرفه‌ای فعال"
+                                    else -> "ارتقا به نسخه حرفه‌ای"
+                                },
                                 tint = colors.proGold,
                             )
                         }

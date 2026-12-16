@@ -26,7 +26,6 @@ import com.example.domain.jalali.JalaliDate
 import com.example.domain.model.AppThemeOption
 import com.example.domain.model.AttendanceRecord
 import com.example.domain.model.CardCollapseIds
-import com.example.domain.model.ChartBarStyle
 import com.example.domain.model.RatingPromptState
 import com.example.domain.model.RecordType
 import com.example.ui.KarbanAppRoot
@@ -112,7 +111,7 @@ class KarbanUiVerificationRobolectricTest {
     }
 
     @Test
-    fun splashIntroDisplaysProPreviewExplanationAndWaitsForExplicitContinue() {
+    fun splashIntroDisplaysAccurateProInfoAndWaitsForExplicitContinue() {
         val vm = KarbanViewModel(app())
         awaitViewModelInit(vm)
 
@@ -125,14 +124,19 @@ class KarbanUiVerificationRobolectricTest {
             composeRule.onAllNodesWithTag("splash_pro_promo_card").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("splash_pro_promo_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("با حساب پرو به امکانات و بخش‌های مهم و پیشرفته برنامه دسترسی دارید.")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithText(
-            "در اولین ورود، تمام امکانات نسخه پرو برای آزمایش در اختیار شما قرار می‌گیرد. پس از بستن برنامه و پایان پیش‌نمایش اولیه، نسخه رایگان فعال می‌شود که همچنان امکانات کاربردی و متنوعی دارد.",
-        ).performScrollTo().assertIsDisplayed()
+        if (BuildConfig.KARBAN_PERSONAL_PRO) {
+            composeRule.onNodeWithText("نسخه شخصی کاربان").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText(
+                "تمام امکانات پیشرفته و ابزارهای تحلیلی کاربان در این نسخه شخصی فعال هستند.",
+            ).performScrollTo().assertIsDisplayed()
+        } else {
+            composeRule.onNodeWithText("امکانات ویژه کاربان پرو").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText(
+                "امکانات روزمره ثبت تردد، تقویم شمسی، اوقات شرعی و برآورد حقوق همیشه رایگان هستند و نسخه حرفه‌ای امکانات پیشرفته گزارش‌گیری، نمودارها، قفل و شخصی‌سازی را باز می‌کند.",
+            ).performScrollTo().assertIsDisplayed()
+        }
 
-        // Advance time well beyond any old auto-dismiss delay -> intro stays visible until user acts
+        // Intro stays visible until user acts
         composeRule.mainClock.advanceTimeBy(4_000)
         composeRule.waitForIdle()
         assertTrue(vm.showSplashIntro.value)
@@ -172,9 +176,9 @@ class KarbanUiVerificationRobolectricTest {
         val categoryAssertions = listOf(
             SettingsCategory.ACCOUNT_PRO to "settings_pro_upgrade_button",
             SettingsCategory.APPEARANCE_THEMES to "theme_mode_dark",
-            SettingsCategory.CHART_CUSTOMIZATION to "chart_bar_style_pill",
+            SettingsCategory.CHART_CUSTOMIZATION to if (BuildConfig.KARBAN_PERSONAL_PRO) "chart_bar_style_pill" else "pro_category_lock_card",
             SettingsCategory.WORK_SCHEDULE to "switch_custom_schedule",
-            SettingsCategory.SECURITY_LOCK to "setup_or_change_pin_button",
+            SettingsCategory.SECURITY_LOCK to if (BuildConfig.KARBAN_PERSONAL_PRO) "setup_or_change_pin_button" else "pro_category_lock_card",
             SettingsCategory.NOTIFICATIONS_AUDIO to "switch_reminders_master",
             SettingsCategory.DATA_REPORTS_IO to "export_json_backup_button",
         )
@@ -190,8 +194,7 @@ class KarbanUiVerificationRobolectricTest {
             composeRule.onNodeWithTag(expectedChildTag).assertIsDisplayed()
 
             scrollToTag("settings_category_back_button")
-            scrollToTag("settings_category_back_button")
-        composeRule.onNodeWithTag("settings_category_back_button").performClick()
+            composeRule.onNodeWithTag("settings_category_back_button").performClick()
             composeRule.waitForIdle()
             scrollToTag("settings_category_account_pro")
             composeRule.onNodeWithTag("settings_category_account_pro").assertIsDisplayed()
@@ -302,7 +305,7 @@ class KarbanUiVerificationRobolectricTest {
     }
 
     @Test
-    fun oneTimePreviewLocksAfterRestartWhilePreservingAttendanceRecordsAndSettings(): Unit = runBlocking {
+    fun publicAndPersonalProStatesPersistRecordsAndDisplayBuildAccurateUi(): Unit = runBlocking {
         val application = app()
         val repo = AttendanceRepository(application)
 
@@ -321,22 +324,18 @@ class KarbanUiVerificationRobolectricTest {
         }
         dismissSplashIfPresent(vm1)
 
-        // First launch: one-time preview banner visible & Pro customization interactive
-        assertTrue(vm1.proAccessStatus.value.isProAccessible)
-        assertTrue(vm1.proAccessStatus.value.isOneTimePreviewActive)
-        scrollToTag("one_time_pro_preview_banner")
-        composeRule.onNodeWithTag("one_time_pro_preview_banner").assertIsDisplayed()
+        // One-time preview banner must never be shown
+        assertEquals(0, composeRule.onAllNodesWithTag("one_time_pro_preview_banner").fetchSemanticsNodes().size)
 
-        composeRule.onNodeWithTag("nav_tab_settings").performClick()
-        composeRule.waitForIdle()
-        scrollToTag("settings_category_chart_customization")
-        composeRule.onNodeWithTag("settings_category_chart_customization").performClick()
-        composeRule.waitForIdle()
-        scrollToTag("chart_bar_style_pill")
-        composeRule.onNodeWithTag("chart_bar_style_pill").performClick()
-        composeRule.waitForIdle()
+        if (BuildConfig.KARBAN_PERSONAL_PRO) {
+            assertTrue(vm1.proAccessStatus.value.isProAccessible)
+            assertEquals(com.example.domain.model.ProAccessSource.PERSONAL_BUILD, vm1.proAccessStatus.value.accessSource)
+        } else {
+            assertFalse(vm1.proAccessStatus.value.isProAccessible)
+            assertEquals(com.example.domain.model.ProAccessSource.NONE, vm1.proAccessStatus.value.accessSource)
+        }
 
-        // Save attendance record + Pro theme + required daily minutes
+        // Save attendance record + theme + required daily minutes
         vm1.setAppThemeOption(AppThemeOption.MINIMAL_LIGHT)
         vm1.updateDailyRequiredMinutes(420)
         vm1.saveRecord(
@@ -357,8 +356,7 @@ class KarbanUiVerificationRobolectricTest {
             while (
                 repo.getAllRecords().size != 1 ||
                 repo.getSettings().appThemeOption != AppThemeOption.MINIMAL_LIGHT ||
-                repo.getSettings().dailyRequiredMinutes != 420 ||
-                repo.getSettings().chartStyle.barStyle != ChartBarStyle.PILL
+                repo.getSettings().dailyRequiredMinutes != 420
             ) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
                 delay(15)
@@ -367,9 +365,13 @@ class KarbanUiVerificationRobolectricTest {
 
         // Simulate app restart (second launch)
         val vm2 = vm2Lazy
-        assertFalse(vm2.proAccessStatus.value.isProAccessible)
-        assertFalse(vm2.proAccessStatus.value.isOneTimePreviewActive)
-        assertTrue(vm2.proAccessStatus.value.isPreviewConsumed)
+        if (BuildConfig.KARBAN_PERSONAL_PRO) {
+            assertTrue(vm2.proAccessStatus.value.isProAccessible)
+            assertEquals(com.example.domain.model.ProAccessSource.PERSONAL_BUILD, vm2.proAccessStatus.value.accessSource)
+        } else {
+            assertFalse(vm2.proAccessStatus.value.isProAccessible)
+            assertEquals(com.example.domain.model.ProAccessSource.NONE, vm2.proAccessStatus.value.accessSource)
+        }
 
         useSecondVm = true
         composeRule.waitUntil(timeoutMillis = 5_000) {
@@ -377,23 +379,44 @@ class KarbanUiVerificationRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // Preview banner gone, Chart Customization & Security Lock show Pro lock card
         assertEquals(0, composeRule.onAllNodesWithTag("one_time_pro_preview_banner").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("nav_tab_settings").performClick()
         composeRule.waitForIdle()
-        scrollToTag("settings_category_chart_customization")
-        composeRule.onNodeWithTag("settings_category_chart_customization").performClick()
-        composeRule.waitForIdle()
-        scrollToTag("pro_category_lock_card")
-        composeRule.onNodeWithTag("pro_category_lock_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_category_back_button").performClick()
-        composeRule.waitForIdle()
 
-        scrollToTag("settings_category_security_lock")
-        composeRule.onNodeWithTag("settings_category_security_lock").performClick()
-        composeRule.waitForIdle()
-        scrollToTag("pro_category_lock_card")
-        composeRule.onNodeWithTag("pro_category_lock_card").assertIsDisplayed()
+        if (BuildConfig.KARBAN_PERSONAL_PRO) {
+            scrollToTag("settings_category_chart_customization")
+            composeRule.onNodeWithTag("settings_category_chart_customization").performClick()
+            composeRule.waitForIdle()
+            scrollToTag("chart_bar_style_pill")
+            composeRule.onNodeWithTag("chart_bar_style_pill").assertIsDisplayed()
+            scrollToTag("settings_category_back_button")
+            composeRule.onNodeWithTag("settings_category_back_button").performClick()
+            composeRule.waitForIdle()
+
+            scrollToTag("settings_category_account_pro")
+            composeRule.onNodeWithTag("settings_category_account_pro").performClick()
+            composeRule.waitForIdle()
+            scrollToTag("settings_pro_upgrade_button")
+            composeRule.onNodeWithTag("settings_pro_upgrade_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("نسخه شخصی با دسترسی دائمی فعال است").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("pro_purchase_button").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithTag("pro_restore_button").fetchSemanticsNodes().size)
+        } else {
+            scrollToTag("settings_category_chart_customization")
+            composeRule.onNodeWithTag("settings_category_chart_customization").performClick()
+            composeRule.waitForIdle()
+            scrollToTag("pro_category_lock_card")
+            composeRule.onNodeWithTag("pro_category_lock_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("settings_category_back_button").performClick()
+            composeRule.waitForIdle()
+
+            scrollToTag("settings_category_security_lock")
+            composeRule.onNodeWithTag("settings_category_security_lock").performClick()
+            composeRule.waitForIdle()
+            scrollToTag("pro_category_lock_card")
+            composeRule.onNodeWithTag("pro_category_lock_card").assertIsDisplayed()
+        }
 
         // Existing attendance records and settings remain intact
         val persistedRecords = repo.recordsFlow.first()
@@ -404,7 +427,6 @@ class KarbanUiVerificationRobolectricTest {
         val persistedSettings = repo.getSettings()
         assertEquals(AppThemeOption.MINIMAL_LIGHT, persistedSettings.appThemeOption)
         assertEquals(420, persistedSettings.dailyRequiredMinutes)
-        assertEquals(ChartBarStyle.PILL, persistedSettings.chartStyle.barStyle)
     }
 
     @Test
@@ -531,7 +553,17 @@ class KarbanUiVerificationRobolectricTest {
         composeRule.onNodeWithTag("settings_category_back_button").performClick()
         composeRule.waitForIdle()
 
-        // 4. Security lock shows Pattern 3x3 setup option
+        // 4. Security lock shows Pattern 3x3 setup option when Pro is active
+        if (!BuildConfig.KARBAN_PERSONAL_PRO) {
+            vm.setDebugProOverride(true)
+            withTimeout(5_000) {
+                while (!vm.isProUnlocked.value) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idle()
+                    delay(15)
+                }
+            }
+            composeRule.waitForIdle()
+        }
         scrollToTag("settings_category_security_lock")
         composeRule.onNodeWithTag("settings_category_security_lock").performClick()
         composeRule.waitForIdle()

@@ -88,7 +88,6 @@ import com.example.ui.components.InAppUpdateBanner
 import com.example.ui.components.KarbanChartType
 import com.example.ui.components.KarbanThemedCardSurface
 import com.example.ui.components.KarbanUnifiedChart
-import com.example.ui.components.OneTimeProPreviewBanner
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProFeatureLockedCard
 import com.example.ui.components.WorkTrendBarChart
@@ -327,7 +326,7 @@ fun DashboardScreen(
                                 if (isProUnlocked) {
                                     ProBadgeChip(
                                         label = when (proStatus.accessSource) {
-                                            ProAccessSource.ONE_TIME_PREVIEW -> "پیش‌نمایش"
+                                            ProAccessSource.PERSONAL_BUILD -> "نسخه شخصی"
                                             ProAccessSource.DEBUG_OVERRIDE -> "Debug Pro"
                                             else -> "حرفه‌ای"
                                         }
@@ -529,12 +528,6 @@ fun DashboardScreen(
                     onUpdateClick = onUpdateBazaarClick,
                     onDismiss = onDismissUpdateBanner,
                 )
-            }
-        }
-
-        if (proStatus.accessSource == ProAccessSource.ONE_TIME_PREVIEW) {
-            item {
-                OneTimeProPreviewBanner(onUpgradeClick = onOpenProUpgrade)
             }
         }
 

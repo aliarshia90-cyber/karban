@@ -68,8 +68,12 @@ enum class SettingsCategory(
     val requiresPro: Boolean = false,
 ) {
     ACCOUNT_PRO(
-        titleFa = "حساب کاربری و نسخه حرفه‌ای",
-        subtitleFa = "وضعیت خرید نسخه حرفه‌ای، پیش‌نمایش و معرفی برنامه",
+        titleFa = if (BuildConfig.KARBAN_PERSONAL_PRO) "حساب کاربری و نسخه شخصی" else "حساب کاربری و نسخه حرفه‌ای",
+        subtitleFa = if (BuildConfig.KARBAN_PERSONAL_PRO) {
+            "وضعیت نسخه شخصی، امکانات فعال و معرفی برنامه"
+        } else {
+            "وضعیت خرید نسخه حرفه‌ای و معرفی برنامه"
+        },
         icon = Icons.Filled.WorkspacePremium,
     ),
     APPEARANCE_THEMES(
@@ -321,7 +325,7 @@ fun DebugDeveloperProSection(
     proStatus: ProAccessStatus,
     onSetDebugProOverride: (Boolean) -> Unit,
 ) {
-    if (!BuildConfig.DEBUG) return
+    if (!BuildConfig.DEBUG || BuildConfig.KARBAN_PERSONAL_PRO) return
 
     val colors = LocalKarbanColors.current
     val appearance = LocalKarbanAppearance.current
@@ -366,7 +370,7 @@ fun DebugDeveloperProSection(
 
             SettingsSwitchRow(
                 title = "باز کردن موقت امکانات Pro (Debug Override)",
-                subtitle = "مستقل از خرید فروشگاه و پیش‌نمایش یک‌بارمصرف",
+                subtitle = "مستقل از خرید فروشگاه (فقط در بیلد Debug)",
                 checked = proStatus.isDebugOverrideActive,
                 testTag = "switch_debug_pro_override",
                 onCheckedChange = onSetDebugProOverride,
@@ -384,11 +388,6 @@ fun DebugDeveloperProSection(
                 )
                 Text(
                     text = "• خرید $storeLabel: ${if (proStatus.hasPurchasedPro) "تاییدشده" else "خیر"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-                Text(
-                    text = "• پیش‌نمایش اولین اجرا مصرف شده: ${if (proStatus.isPreviewConsumed) "بله" else "خیر"} | فعال در نشست: ${if (proStatus.isOneTimePreviewActive) "بله" else "خیر"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )

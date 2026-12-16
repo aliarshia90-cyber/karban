@@ -151,15 +151,6 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         ProEntitlement(),
     )
 
-    private val _isOneTimePreviewActive = MutableStateFlow(false)
-    val isOneTimePreviewActive: StateFlow<Boolean> = _isOneTimePreviewActive.asStateFlow()
-
-    val isPreviewConsumed: StateFlow<Boolean> = repository.proPreviewConsumedFlow.stateIn(
-        viewModelScope,
-        SharingStarted.Eagerly,
-        false,
-    )
-
     val isDebugProOverride: StateFlow<Boolean> = repository.debugProOverrideFlow.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
@@ -168,23 +159,28 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
 
     val proAccessStatus: StateFlow<ProAccessStatus> = combine(
         proEntitlement,
-        _isOneTimePreviewActive,
         isDebugProOverride,
-        isPreviewConsumed,
-    ) { ent, previewActive, debugOverride, consumed ->
-        val purchased = ProEntitlementVerifier.isEntitlementValid(ent)
-        ProAccessStatus(
-            hasPurchasedPro = purchased,
-            isOneTimePreviewActive = previewActive && !purchased,
-            isDebugOverrideActive = BuildConfig.DEBUG && debugOverride,
-            isPreviewConsumed = consumed,
+    ) { ent, debugOverride ->
+        ProEntitlementVerifier.resolveProAccessStatus(
             entitlement = ent,
+            isPersonalBuild = BuildConfig.KARBAN_PERSONAL_PRO,
+            isDebugBuild = BuildConfig.DEBUG,
+            isDebugOverrideRequested = debugOverride,
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, ProAccessStatus())
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        ProEntitlementVerifier.resolveProAccessStatus(
+            entitlement = ProEntitlement(),
+            isPersonalBuild = BuildConfig.KARBAN_PERSONAL_PRO,
+            isDebugBuild = BuildConfig.DEBUG,
+            isDebugOverrideRequested = false,
+        ),
+    )
 
     val isProUnlocked: StateFlow<Boolean> = proAccessStatus
         .map { it.isProAccessible }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, BuildConfig.KARBAN_PERSONAL_PRO)
 
     val collapsedCards: StateFlow<Set<String>> = repository.collapsedCardsFlow.stateIn(
         viewModelScope,
@@ -248,11 +244,12 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
         scope = viewModelScope,
         onVerifiedEntitlement = { verified ->
             repository.saveProEntitlement(verified)
-            _isOneTimePreviewActive.value = false
         },
         getCurrentEntitlement = { proEntitlement.value },
         onEntitlementRevoked = {
-            repository.clearProEntitlement()
+            if (!BuildConfig.KARBAN_PERSONAL_PRO) {
+                repository.clearProEntitlement()
+            }
         },
     )
     val billingUiState: StateFlow<BillingUiState> = billingManager.uiState
@@ -497,14 +494,19 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
             repository.ensureCollapsedByDefaultMigration()
             repository.recordAppLaunch()
 
-            val previewGranted = repository.consumeFirstLaunchProPreviewIfEligible()
-            _isOneTimePreviewActive.value = previewGranted
-
             val s = repository.getSettings()
             val ent = repository.getProEntitlement()
-            val purchased = ProEntitlementVerifier.isEntitlementValid(ent)
-            val debugOverride = if (BuildConfig.DEBUG) repository.debugProOverrideFlow.first() else false
-            val proAccessible = purchased || previewGranted || debugOverride
+            val debugOverride = if (BuildConfig.DEBUG && !BuildConfig.KARBAN_PERSONAL_PRO) {
+                repository.debugProOverrideFlow.first()
+            } else {
+                false
+            }
+            val proAccessible = ProEntitlementVerifier.resolveProAccessStatus(
+                entitlement = ent,
+                isPersonalBuild = BuildConfig.KARBAN_PERSONAL_PRO,
+                isDebugBuild = BuildConfig.DEBUG,
+                isDebugOverrideRequested = debugOverride,
+            ).isProAccessible
             if (!initialStateChecked) {
                 initialStateChecked = true
                 _isAppLocked.value = proAccessible && s.appLock.isEnabled && s.appLock.hasActiveCredentialConfigured
@@ -512,7 +514,9 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
             }
             _todayPrayerTimes.value = repository.getOrCalculatePrayerTimes(_today.value, s.prayer)
             _isInitialized.value = true
-            billingManager.startAndRefresh()
+            if (!BuildConfig.KARBAN_PERSONAL_PRO) {
+                billingManager.startAndRefresh()
+            }
             checkForUpdatesIfDue(forceManualCheck = false)
         }
 
@@ -950,7 +954,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setDebugProOverride(enabled: Boolean) {
-        if (!BuildConfig.DEBUG) return
+        if (!BuildConfig.DEBUG || BuildConfig.KARBAN_PERSONAL_PRO) return
         viewModelScope.launch {
             repository.setDebugProOverride(enabled)
         }
@@ -1313,6 +1317,7 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun purchasePro(activity: Activity?) {
+        if (BuildConfig.KARBAN_PERSONAL_PRO) return
         if (activity == null) {
             val storeName = if (billingManager.store == BillingStore.CAFE_BAZAAR) "کافه‌بازار" else "گوگل‌پلی"
             showSnackbar("امکان باز کردن صفحه خرید $storeName در این وضعیت وجود ندارد.")
@@ -1322,10 +1327,12 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun restoreProPurchase() {
+        if (BuildConfig.KARBAN_PERSONAL_PRO) return
         billingManager.restorePurchases()
     }
 
     fun refreshBillingState() {
+        if (BuildConfig.KARBAN_PERSONAL_PRO) return
         billingManager.startAndRefresh()
     }
 

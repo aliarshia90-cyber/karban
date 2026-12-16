@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -38,9 +39,11 @@ import com.example.domain.model.RatingPromptState
 import com.example.domain.model.RecordType
 import com.example.domain.model.SalarySnapshot
 import com.example.domain.model.WorkSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 @Entity(tableName = "attendance_records")
@@ -656,9 +659,18 @@ class KarbanPreferencesStore(context: Context) {
         if (BuildConfig.DEBUG) prefs[Keys.DEBUG_PRO_OVERRIDE] ?: false else false
     }
 
+    private suspend fun editPrefs(transform: (MutablePreferences) -> Unit) {
+        withContext(Dispatchers.IO) {
+            appContext.karbanDataStore.edit(transform)
+        }
+    }
+
+    private suspend fun <T> readFirst(flow: Flow<T>): T =
+        withContext(Dispatchers.IO) { flow.first() }
+
     suspend fun consumeFirstLaunchProPreviewIfEligible(): Boolean {
         var grantedThisSession = false
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val alreadyConsumed = prefs[Keys.PRO_PREVIEW_CONSUMED] ?: false
             if (!alreadyConsumed) {
                 prefs[Keys.PRO_PREVIEW_CONSUMED] = true
@@ -670,7 +682,7 @@ class KarbanPreferencesStore(context: Context) {
 
     suspend fun ensureCollapsedByDefaultMigration(): Set<String> {
         var result: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val resolved = resolveCollapsedCards(prefs)
             prefs[Keys.COLLAPSED_CARDS] = resolved
             prefs[Keys.COLLAPSED_DEFAULT_MIGRATED_V2] = true
@@ -683,7 +695,7 @@ class KarbanPreferencesStore(context: Context) {
 
     suspend fun toggleCardCollapsed(cardId: String): Set<String> {
         var updated: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val current = resolveCollapsedCards(prefs)
             updated = if (cardId in current) current - cardId else current + cardId
             prefs[Keys.COLLAPSED_CARDS] = updated
@@ -696,7 +708,7 @@ class KarbanPreferencesStore(context: Context) {
 
     suspend fun setCardCollapsed(cardId: String, collapsed: Boolean): Set<String> {
         var updated: Set<String> = CardCollapseIds.ALL_DEFAULT_COLLAPSED
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val current = resolveCollapsedCards(prefs)
             updated = if (collapsed) current + cardId else current - cardId
             prefs[Keys.COLLAPSED_CARDS] = updated
@@ -707,10 +719,10 @@ class KarbanPreferencesStore(context: Context) {
         return updated
     }
 
-    suspend fun getRatingState(): RatingPromptState = ratingStateFlow.first()
+    suspend fun getRatingState(): RatingPromptState = readFirst(ratingStateFlow)
 
     suspend fun saveRatingState(state: RatingPromptState): RatingPromptState {
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.RATING_STATE_JSON] = json.encodeToString(RatingPromptState.serializer(), state)
         }
         return state
@@ -718,7 +730,7 @@ class KarbanPreferencesStore(context: Context) {
 
     suspend fun recordAppLaunch(nowMillis: Long = System.currentTimeMillis()): RatingPromptState {
         var updated = RatingPromptState()
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val current = decodeRatingState(prefs[Keys.RATING_STATE_JSON])
             val firstSeen = if (current.firstSeenMillis > 0L) current.firstSeenMillis else nowMillis
             updated = current.copy(
@@ -735,7 +747,7 @@ class KarbanPreferencesStore(context: Context) {
         suppressForever: Boolean = false,
     ): RatingPromptState {
         var updated = RatingPromptState()
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val current = decodeRatingState(prefs[Keys.RATING_STATE_JSON])
             updated = current.copy(
                 permanentlySuppressed = current.permanentlySuppressed || suppressForever,
@@ -752,7 +764,7 @@ class KarbanPreferencesStore(context: Context) {
 
     suspend fun markRatingSubmitted(suppressForever: Boolean = true): RatingPromptState {
         var updated = RatingPromptState()
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val current = decodeRatingState(prefs[Keys.RATING_STATE_JSON])
             updated = current.copy(
                 hasSubmittedOrOpenedStore = true,
@@ -765,13 +777,13 @@ class KarbanPreferencesStore(context: Context) {
 
     suspend fun setDebugProOverride(enabled: Boolean) {
         if (!BuildConfig.DEBUG) return
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.DEBUG_PRO_OVERRIDE] = enabled
         }
     }
 
     internal suspend fun seedLegacyPreV2CollapsedCardsForTest(cards: Set<String>) {
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.COLLAPSED_CARDS] = cards
             prefs.remove(Keys.COLLAPSED_DEFAULT_MIGRATED_V2)
             prefs.remove(Keys.COLLAPSED_DEFAULT_MIGRATED_V3)
@@ -780,13 +792,13 @@ class KarbanPreferencesStore(context: Context) {
     }
 
     internal suspend fun clearAllForTest() {
-        appContext.karbanDataStore.edit { it.clear() }
+        editPrefs { it.clear() }
     }
 
-    suspend fun getSettings(): WorkSettings = settingsFlow.first()
+    suspend fun getSettings(): WorkSettings = readFirst(settingsFlow)
 
     suspend fun saveSettings(settings: WorkSettings): WorkSettings {
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.SETTINGS_JSON] = json.encodeToString(WorkSettings.serializer(), settings)
         }
         return settings
@@ -794,7 +806,7 @@ class KarbanPreferencesStore(context: Context) {
 
     suspend fun updateSettings(transform: (WorkSettings) -> WorkSettings): WorkSettings {
         var result = WorkSettings()
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val current = decodeSettings(prefs[Keys.SETTINGS_JSON])
             result = transform(current)
             prefs[Keys.SETTINGS_JSON] = json.encodeToString(WorkSettings.serializer(), result)
@@ -803,10 +815,10 @@ class KarbanPreferencesStore(context: Context) {
     }
 
     suspend fun getPayrollEmployeeSettings(): PayrollEmployeeSettings =
-        payrollEmployeeSettingsFlow.first()
+        readFirst(payrollEmployeeSettingsFlow)
 
     suspend fun savePayrollEmployeeSettings(settings: PayrollEmployeeSettings): PayrollEmployeeSettings {
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.PAYROLL_EMPLOYEE_SETTINGS_JSON] =
                 json.encodeToString(PayrollEmployeeSettings.serializer(), settings)
         }
@@ -817,7 +829,7 @@ class KarbanPreferencesStore(context: Context) {
         transform: (PayrollEmployeeSettings) -> PayrollEmployeeSettings,
     ): PayrollEmployeeSettings {
         var result = PayrollEmployeeSettings()
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             val current = decodePayrollEmployeeSettings(prefs[Keys.PAYROLL_EMPLOYEE_SETTINGS_JSON])
             result = transform(current)
             prefs[Keys.PAYROLL_EMPLOYEE_SETTINGS_JSON] =
@@ -826,10 +838,10 @@ class KarbanPreferencesStore(context: Context) {
         return result
     }
 
-    suspend fun getProEntitlement(): ProEntitlement = proEntitlementFlow.first()
+    suspend fun getProEntitlement(): ProEntitlement = readFirst(proEntitlementFlow)
 
     suspend fun saveProEntitlement(entitlement: ProEntitlement): ProEntitlement {
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.PRO_JSON] = json.encodeToString(ProEntitlement.serializer(), entitlement)
         }
         return entitlement
@@ -842,7 +854,7 @@ class KarbanPreferencesStore(context: Context) {
     }
 
     suspend fun getPrayerCache(): Map<String, DailyPrayerTimes> {
-        val prefs = appContext.karbanDataStore.data.first()
+        val prefs = readFirst(appContext.karbanDataStore.data)
         val raw = prefs[Keys.PRAYER_CACHE_JSON] ?: return emptyMap()
         return runCatching {
             json.decodeFromString<Map<String, DailyPrayerTimes>>(raw)
@@ -855,7 +867,7 @@ class KarbanPreferencesStore(context: Context) {
         } else {
             cache
         }
-        appContext.karbanDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.PRAYER_CACHE_JSON] = json.encodeToString(trimmed)
         }
     }

@@ -23,6 +23,7 @@ import com.example.ui.state.KarbanViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -42,9 +43,24 @@ class KarbanAppStateRobolectricTest {
     private fun app(): Application = ApplicationProvider.getApplicationContext()
 
     @Before
-    fun resetTestState() = runBlocking(Dispatchers.IO) {
-        KarbanPreferencesStore(app()).clearAllForTest()
-        KarbanDatabase.getInstance(app()).clearAllTables()
+    fun resetTestState() {
+        val cleanupFuture = java.util.concurrent.CompletableFuture<Unit>()
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            try {
+                KarbanPreferencesStore(app()).clearAllForTest()
+                KarbanDatabase.getInstance(app()).clearAllTables()
+                cleanupFuture.complete(Unit)
+            } catch (t: Throwable) {
+                cleanupFuture.completeExceptionally(t)
+            }
+        }
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (!cleanupFuture.isDone && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        cleanupFuture.get(1, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     private suspend fun awaitInit(vm: KarbanViewModel) {
@@ -58,32 +74,22 @@ class KarbanAppStateRobolectricTest {
     }
 
     @Test
-    fun oneTimePreviewGrantedOnlyOnFirstLaunchAndLocksOnSubsequentLaunch() = runBlocking {
-        val context = app()
-        val store1 = KarbanPreferencesStore(context)
-
-        val firstGrant = store1.consumeFirstLaunchProPreviewIfEligible()
-        assertTrue(firstGrant)
-        assertTrue(store1.proPreviewConsumedFlow.first())
-
-        val store2 = KarbanPreferencesStore(context)
-        val secondGrant = store2.consumeFirstLaunchProPreviewIfEligible()
-        assertFalse(secondGrant)
-        assertTrue(store2.proPreviewConsumedFlow.first())
-    }
-
-    @Test
-    fun viewModelGrantsOneTimePreviewThenLocksAfterRestartWhilePreservingSettings() = runBlocking {
+    fun publicBuildWithoutPurchaseStartsLockedAndRemainsLockedAcrossRestartWhilePreservingSettings() = runBlocking {
         val application = app()
 
         val vm1 = KarbanViewModel(application)
         awaitInit(vm1)
 
         val firstStatus = vm1.proAccessStatus.value
-        assertTrue(firstStatus.isPreviewConsumed)
-        assertTrue(firstStatus.isOneTimePreviewActive)
-        assertTrue(firstStatus.isProAccessible)
-        assertEquals(ProAccessSource.ONE_TIME_PREVIEW, firstStatus.accessSource)
+        if (com.example.BuildConfig.KARBAN_PERSONAL_PRO) {
+            assertTrue(firstStatus.isPersonalBuild)
+            assertTrue(firstStatus.isProAccessible)
+            assertEquals(ProAccessSource.PERSONAL_BUILD, firstStatus.accessSource)
+        } else {
+            assertFalse(firstStatus.isPersonalBuild)
+            assertFalse(firstStatus.isProAccessible)
+            assertEquals(ProAccessSource.NONE, firstStatus.accessSource)
+        }
         assertFalse(firstStatus.hasPurchasedPro)
         assertFalse(firstStatus.isDebugOverrideActive)
 
@@ -105,12 +111,17 @@ class KarbanAppStateRobolectricTest {
         awaitInit(vm2)
 
         val secondStatus = vm2.proAccessStatus.value
-        assertTrue(secondStatus.isPreviewConsumed)
-        assertFalse(secondStatus.isOneTimePreviewActive)
         assertFalse(secondStatus.hasPurchasedPro)
         assertFalse(secondStatus.isDebugOverrideActive)
-        assertFalse(secondStatus.isProAccessible)
-        assertEquals(ProAccessSource.NONE, secondStatus.accessSource)
+        if (com.example.BuildConfig.KARBAN_PERSONAL_PRO) {
+            assertTrue(secondStatus.isPersonalBuild)
+            assertTrue(secondStatus.isProAccessible)
+            assertEquals(ProAccessSource.PERSONAL_BUILD, secondStatus.accessSource)
+        } else {
+            assertFalse(secondStatus.isPersonalBuild)
+            assertFalse(secondStatus.isProAccessible)
+            assertEquals(ProAccessSource.NONE, secondStatus.accessSource)
+        }
 
         val savedSettings = repo.getSettings()
         assertEquals(AppThemeOption.MINIMAL_LIGHT, savedSettings.appThemeOption)
@@ -121,8 +132,6 @@ class KarbanAppStateRobolectricTest {
     fun verifiedPurchasePersistsAcrossAppRestartsAndUnlocksPro() = runBlocking {
         val application = app()
         val repo = AttendanceRepository(application)
-
-        repo.consumeFirstLaunchProPreviewIfEligible()
 
         val entitlement = ProEntitlementVerifier.createVerifiedEntitlement(
             productId = "karban_pro_lifetime",
@@ -140,8 +149,48 @@ class KarbanAppStateRobolectricTest {
         val status = vmAfterRestart.proAccessStatus.value
         assertTrue(status.hasPurchasedPro)
         assertTrue(status.isProAccessible)
-        assertFalse(status.isOneTimePreviewActive)
-        assertEquals(ProAccessSource.PLAY_BILLING_PURCHASE, status.accessSource)
+        assertEquals(entitlement, status.entitlement)
+        if (com.example.BuildConfig.KARBAN_PERSONAL_PRO) {
+            assertEquals(ProAccessSource.PERSONAL_BUILD, status.accessSource)
+        } else {
+            assertEquals(ProAccessSource.PLAY_BILLING_PURCHASE, status.accessSource)
+        }
+    }
+
+    @Test
+    fun existingBazaarEntitlementIsNotErasedAcrossRestartsAndReleaseBlocksDebugOverride() = runBlocking {
+        val application = app()
+        val repo = AttendanceRepository(application)
+
+        val bazaarEntitlement = ProEntitlementVerifier.createVerifiedEntitlement(
+            productId = "karban_pro_lifetime",
+            orderId = "BZ-PRESERVE-101",
+            purchaseToken = "bz-tok-preserve-101",
+            purchasedAtMillis = 1_750_100_000_000L,
+            source = ProEntitlementVerifier.SOURCE_CAFE_BAZAAR,
+        )
+        repo.saveProEntitlement(bazaarEntitlement)
+
+        val vm1 = KarbanViewModel(application)
+        awaitInit(vm1)
+        val vm2 = KarbanViewModel(application)
+        awaitInit(vm2)
+
+        val persisted = repo.getProEntitlement()
+        assertEquals(bazaarEntitlement, persisted)
+        assertTrue(ProEntitlementVerifier.isEntitlementValid(persisted))
+
+        // Even if debug override was persisted in debug, release resolution must reject it
+        repo.setDebugProOverride(true)
+        val releaseCheck = ProEntitlementVerifier.resolveProAccessStatus(
+            entitlement = com.example.domain.model.ProEntitlement(),
+            isPersonalBuild = false,
+            isDebugBuild = false,
+            isDebugOverrideRequested = true,
+        )
+        assertFalse(releaseCheck.isDebugOverrideActive)
+        assertFalse(releaseCheck.isProAccessible)
+        assertEquals(ProAccessSource.NONE, releaseCheck.accessSource)
     }
 
     @Test

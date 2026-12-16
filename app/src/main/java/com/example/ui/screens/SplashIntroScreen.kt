@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.ui.theme.SemanticColors
 import kotlinx.coroutines.delay
@@ -274,13 +275,21 @@ fun SplashIntroScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "امکانات ویژه کاربان پرو",
+                                text = if (BuildConfig.KARBAN_PERSONAL_PRO) {
+                                    "نسخه شخصی کاربان"
+                                } else {
+                                    "امکانات ویژه کاربان پرو"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFFDE68A),
                             )
                             Text(
-                                text = "با حساب پرو به امکانات و بخش‌های مهم و پیشرفته برنامه دسترسی دارید.",
+                                text = if (BuildConfig.KARBAN_PERSONAL_PRO) {
+                                    "تمام امکانات پیشرفته و ابزارهای تحلیلی کاربان در این نسخه شخصی فعال هستند."
+                                } else {
+                                    "با فعال‌سازی نسخه حرفه‌ای به امکانات و بخش‌های پیشرفته برنامه دسترسی دارید."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.94f),
                             )
@@ -305,7 +314,11 @@ fun SplashIntroScreen(
                                 .size(18.dp),
                         )
                         Text(
-                            text = "در اولین ورود، تمام امکانات نسخه پرو برای آزمایش در اختیار شما قرار می‌گیرد. پس از بستن برنامه و پایان پیش‌نمایش اولیه، نسخه رایگان فعال می‌شود که همچنان امکانات کاربردی و متنوعی دارد.",
+                            text = if (BuildConfig.KARBAN_PERSONAL_PRO) {
+                                "گزارش‌های PDF فارسی، خروجی اکسل، نمودارهای تحلیلی پیشرفته، قفل امنیتی و شخصی‌سازی ظاهر به‌صورت دائمی در اختیار شماست."
+                            } else {
+                                "امکانات روزمره ثبت تردد، تقویم شمسی، اوقات شرعی و برآورد حقوق همیشه رایگان هستند و نسخه حرفه‌ای امکانات پیشرفته گزارش‌گیری، نمودارها، قفل و شخصی‌سازی را باز می‌کند."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.92f),
                             lineHeight = 20.sp,

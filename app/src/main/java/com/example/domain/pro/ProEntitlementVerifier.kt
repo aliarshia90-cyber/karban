@@ -1,6 +1,7 @@
 package com.example.domain.pro
 
 import com.example.BuildConfig
+import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ProEntitlement
 import com.example.domain.model.ProFeature
 import java.util.Locale
@@ -86,7 +87,31 @@ object ProEntitlementVerifier {
         )
     }
 
+    fun resolveProAccessStatus(
+        entitlement: ProEntitlement,
+        isPersonalBuild: Boolean = BuildConfig.KARBAN_PERSONAL_PRO,
+        isDebugBuild: Boolean = BuildConfig.DEBUG,
+        isDebugOverrideRequested: Boolean = false,
+    ): ProAccessStatus {
+        val purchased = isEntitlementValid(entitlement)
+        val effectiveDebugOverride = !isPersonalBuild && isDebugBuild && isDebugOverrideRequested
+        return ProAccessStatus(
+            hasPurchasedPro = purchased,
+            isPersonalBuild = isPersonalBuild,
+            isDebugOverrideActive = effectiveDebugOverride,
+            entitlement = entitlement,
+        )
+    }
+
+    fun isProAccessActive(
+        entitlement: ProEntitlement,
+        isPersonalBuild: Boolean = BuildConfig.KARBAN_PERSONAL_PRO,
+    ): Boolean = isPersonalBuild || isEntitlementValid(entitlement)
+
     @Suppress("UNUSED_PARAMETER")
-    fun hasAccess(feature: ProFeature, entitlement: ProEntitlement): Boolean =
-        isEntitlementValid(entitlement)
+    fun hasAccess(
+        feature: ProFeature,
+        entitlement: ProEntitlement,
+        isPersonalBuild: Boolean = BuildConfig.KARBAN_PERSONAL_PRO,
+    ): Boolean = isProAccessActive(entitlement, isPersonalBuild)
 }

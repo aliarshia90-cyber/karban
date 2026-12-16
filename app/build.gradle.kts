@@ -39,7 +39,14 @@ android {
             "https://raw.githubusercontent.com/aliarshia90-cyber/karban/main/update.json",
         )
         val bazaarAppUrl = readBuildOption("KARBAN_BAZAAR_APP_URL")
+        val isPersonalProBuild = readBuildOption("KARBAN_PERSONAL_PRO", "false")
+            .equals("true", ignoreCase = true)
 
+        buildConfigField(
+            "boolean",
+            "KARBAN_PERSONAL_PRO",
+            isPersonalProBuild.toString()
+        )
         buildConfigField(
             "String",
             "KARBAN_BILLING_STORE",

@@ -76,7 +76,6 @@ import com.example.domain.model.ChartStyleSettings
 import com.example.domain.model.CustomAlarm
 import com.example.domain.model.LockMethod
 import com.example.domain.model.OvertimeRule
-import com.example.domain.model.ProAccessSource
 import com.example.domain.model.ProAccessStatus
 import com.example.domain.model.ReminderSettings
 import com.example.domain.model.SalarySettings
@@ -87,7 +86,6 @@ import com.example.security.GeneratedPatternCredentials
 import com.example.security.GeneratedPinCredentials
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.KarbanThemedCardSurface
-import com.example.ui.components.OneTimeProPreviewBanner
 import com.example.ui.components.PersianTimePickerDialog
 import com.example.ui.components.ProBadgeChip
 import com.example.ui.components.ProCategoryLockScreenCard
@@ -247,11 +245,6 @@ fun SettingsScreen(
 
                     when (category) {
                         SettingsCategory.ACCOUNT_PRO -> {
-                            if (proStatus.accessSource == ProAccessSource.ONE_TIME_PREVIEW) {
-                                item {
-                                    OneTimeProPreviewBanner(onUpgradeClick = onOpenProUpgrade)
-                                }
-                            }
                             item {
                                 UpdateAndProStatusSection(
                                     proStatus = proStatus,
@@ -892,12 +885,6 @@ private fun SettingsCategoryHub(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
-            }
-        }
-
-        if (proStatus.accessSource == ProAccessSource.ONE_TIME_PREVIEW) {
-            item {
-                OneTimeProPreviewBanner(onUpgradeClick = onOpenProUpgrade)
             }
         }
 
