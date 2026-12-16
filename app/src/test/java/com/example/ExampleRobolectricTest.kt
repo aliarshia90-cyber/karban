@@ -1,216 +1,257 @@
 
 package com.example
 
-import android.app.Application
-import android.os.Looper
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextReplacement
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
-import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.export.PdfReportExporter
+import com.example.data.export.BackupAndExportManager
+import com.example.data.local.AttendanceRecordEntity
 import com.example.data.local.KarbanDatabase
-import com.example.data.local.KarbanPreferencesStore
-import com.example.data.repository.AttendanceRepository
-import com.example.domain.calculation.WorkCalculator
+import com.example.data.local.PrayerTimesCacheEntity
+import com.example.data.preferences.SettingsRepository
 import com.example.domain.jalali.JalaliDate
 import com.example.domain.jalali.JalaliDateFormat
-import com.example.domain.model.CardCollapseIds
-import com.example.domain.model.EarningItemType
-import com.example.domain.model.PayrollCalculationMode
-import com.example.domain.model.PayrollEarningLine
+import com.example.domain.model.AttendanceRecord
+import com.example.domain.model.CustomHoliday
+import com.example.domain.model.DailyPrayerTimes
+import com.example.domain.model.PrayerCalculationMethod
+import com.example.domain.model.RecordType
+import com.example.domain.model.ThemeMode
 import com.example.domain.model.WorkSettings
-import com.example.domain.payroll.AnnualLegalWageCatalog
-import com.example.ui.KarbanAppRoot
-import com.example.ui.state.KarbanViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import com.example.notifications.AlarmScheduler
+import com.example.notifications.NotificationHelper
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import java.io.ByteArrayOutputStream
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w411dp-h915dp-xxhdpi")
-class KarbanPayrollRobolectricTest {
+@Config(sdk = [36])
+class ExampleRobolectricTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
-
-    private fun app(): Application = ApplicationProvider.getApplicationContext()
+    private lateinit var db: KarbanDatabase
 
     @Before
-    fun resetAppData() = runBlocking(Dispatchers.IO) {
-        KarbanPreferencesStore(app()).clearAllForTest()
-        KarbanDatabase.getInstance(app()).clearAllTables()
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, KarbanDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
     }
 
-    private fun awaitViewModelInit(vm: KarbanViewModel) = runBlocking {
-        withTimeout(5_000) {
-            while (!vm.isInitialized.value) {
-                Shadows.shadowOf(Looper.getMainLooper()).idle()
-                delay(15)
-            }
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-        }
-    }
-
-    private fun dismissSplashAndOpenPayroll(vm: KarbanViewModel) {
-        composeRule.waitForIdle()
-        if (vm.showSplashIntro.value) {
-            composeRule.waitUntil(5_000) {
-                composeRule.onAllNodesWithTag("splash_continue_button").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("splash_continue_button").performScrollTo().performClick()
-            runBlocking {
-                withTimeout(5_000) {
-                    while (vm.showSplashIntro.value) {
-                        Shadows.shadowOf(Looper.getMainLooper()).idle()
-                        delay(15)
-                    }
-                }
-            }
-        }
-        composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithTag("nav_tab_payroll").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("nav_tab_payroll").performClick()
-        composeRule.waitForIdle()
-    }
-
-    private fun scrollToTag(tag: String) {
-        if (composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) {
-            composeRule.waitUntil(5_000) {
-                composeRule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onAllNodes(hasScrollToNodeAction())
-                .onFirst()
-                .performScrollToNode(hasTestTag(tag))
-            composeRule.waitForIdle()
-        } else {
-            composeRule.onNodeWithTag(tag).performScrollTo()
-        }
+    @After
+    fun tearDown() {
+        db.close()
     }
 
     @Test
-    fun roomMigration2To3PreservesExistingRecordsAndPreventsDuplicateMonthPayrolls(): Unit = runBlocking(Dispatchers.IO) {
-        val dbFile = File(app().filesDir, "karban_migration_test_v2_v3.db")
+    fun `read Persian app name from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("کاربان", appName)
+    }
+
+    @Test
+    fun `build config preserves applicationId and sets expected version`() {
+        assertEquals("com.aistudio.karban.hrxmpq", BuildConfig.APPLICATION_ID)
+        assertEquals(2, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.1", BuildConfig.VERSION_NAME)
+    }
+
+    @Test
+    fun `room database persists attendance records and prayer cache`() = runTest {
+        val dao = db.attendanceDao()
+        val record = AttendanceRecord(
+            date = JalaliDate(1405, 9, 16),
+            recordType = RecordType.WORK,
+            arrivalMinutes = 480,
+            departureMinutes = 990,
+            breakMinutes = 30,
+            netMinutes = 480,
+            overtimeMinutes = 0,
+            shortageMinutes = 0,
+            notes = "ثبت تستی در دیتابیس"
+        )
+        val id = dao.insertRecord(AttendanceRecordEntity.fromDomain(record))
+        val loaded = dao.observeMonthRecords(1405, 9).first()
+
+        assertEquals(1, loaded.size)
+        assertEquals(id, loaded.first().id)
+        assertEquals("ثبت تستی در دیتابیس", loaded.first().notes)
+
+        val prayer = DailyPrayerTimes(
+            dateKey = "1405-09-16",
+            cityId = "amol",
+            cityName = "آمل، مازندران",
+            method = PrayerCalculationMethod.TEHRAN,
+            fajrMinutes = 315,
+            sunriseMinutes = 410,
+            dhuhrMinutes = 712,
+            sunsetMinutes = 1014,
+            maghribMinutes = 1034
+        )
+        dao.upsertPrayerTimes(PrayerTimesCacheEntity.fromDomain(prayer))
+        val cached = dao.getCachedPrayerTimes(
+            PrayerTimesCacheEntity.buildKey("1405-09-16", "amol", PrayerCalculationMethod.TEHRAN)
+        )
+        assertNotNull(cached)
+        assertEquals(315, cached?.fajrMinutes)
+    }
+
+    @Test
+    fun `migration 1 to 2 preserves existing v1 records and adds prayer cache`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("migration_test_karban.db")
         if (dbFile.exists()) dbFile.delete()
 
-        // Create a real v2 SQLite database directly and populate existing user data
-        val helper = FrameworkSQLiteOpenHelperFactory().create(
-            SupportSQLiteOpenHelper.Configuration.builder(app())
-                .name(dbFile.absolutePath)
-                .callback(object : SupportSQLiteOpenHelper.Callback(2) {
-                    override fun onCreate(db: SupportSQLiteDatabase) {
-                        db.execSQL(
-                            "CREATE TABLE IF NOT EXISTS `attendance_records` (" +
-                                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
-                                "`dateKey` TEXT NOT NULL, " +
-                                "`jalaliYear` INTEGER NOT NULL, " +
-                                "`jalaliMonth` INTEGER NOT NULL, " +
-                                "`jalaliDay` INTEGER NOT NULL, " +
-                                "`recordType` TEXT NOT NULL, " +
-                                "`arrivalMinutes` INTEGER, " +
-                                "`departureMinutes` INTEGER, " +
-                                "`breakMinutes` INTEGER NOT NULL, " +
-                                "`isOvernight` INTEGER NOT NULL, " +
-                                "`leaveMinutes` INTEGER NOT NULL, " +
-                                "`netMinutes` INTEGER NOT NULL, " +
-                                "`overtimeMinutes` INTEGER NOT NULL, " +
-                                "`shortageMinutes` INTEGER NOT NULL, " +
-                                "`isManualOverride` INTEGER NOT NULL, " +
-                                "`isManualEntry` INTEGER NOT NULL, " +
-                                "`breakStartMinutes` INTEGER, " +
-                                "`breakEndMinutes` INTEGER, " +
-                                "`notes` TEXT NOT NULL, " +
-                                "`isDemoData` INTEGER NOT NULL, " +
-                                "`createdAt` INTEGER NOT NULL, " +
-                                "`updatedAt` INTEGER NOT NULL)",
-                        )
-                        db.execSQL(
-                            "CREATE TABLE IF NOT EXISTS `custom_holidays` (`dateKey` TEXT NOT NULL PRIMARY KEY, `title` TEXT NOT NULL)",
-                        )
-                        db.execSQL(
-                            "CREATE TABLE IF NOT EXISTS `custom_alarms` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `label` TEXT NOT NULL, `minutesOfDay` INTEGER NOT NULL, `activeWeekdaysCsv` TEXT NOT NULL, `isEnabled` INTEGER NOT NULL, `sound` TEXT NOT NULL, `volume` REAL NOT NULL, `createdAt` INTEGER NOT NULL)",
-                        )
-                        db.execSQL(
-                            "CREATE TABLE IF NOT EXISTS `salary_snapshots` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `effectiveFromDateKey` TEXT NOT NULL, `effectiveEpochDay` INTEGER NOT NULL, `monthlyBaseSalary` INTEGER NOT NULL, `standardMonthlyHours` INTEGER NOT NULL, `overtimeMultiplier` REAL NOT NULL, `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
-                        )
-                        db.execSQL(
-                            "INSERT INTO `attendance_records` VALUES (1, '1404/01/15', 1404, 1, 15, 'WORK', 480, 1020, 30, 0, 0, 510, 30, 0, 0, 0, NULL, NULL, 'legacy', 0, 1000, 1000)",
-                        )
-                    }
+        // Create authentic v1 schema and insert a v1 record
+        val v1Helper = object : SQLiteOpenHelper(context, dbFile.name, null, 1) {
+            override fun onCreate(sqLiteDatabase: SQLiteDatabase) {
+                sqLiteDatabase.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `attendance_records` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `jalali_year` INTEGER NOT NULL,
+                        `jalali_month` INTEGER NOT NULL,
+                        `jalali_day` INTEGER NOT NULL,
+                        `jalali_date_key` TEXT NOT NULL,
+                        `record_type` TEXT NOT NULL,
+                        `arrival_minutes` INTEGER,
+                        `departure_minutes` INTEGER,
+                        `break_minutes` INTEGER NOT NULL,
+                        `is_overnight` INTEGER NOT NULL,
+                        `leave_minutes` INTEGER NOT NULL,
+                        `net_minutes` INTEGER NOT NULL,
+                        `overtime_minutes` INTEGER NOT NULL,
+                        `shortage_minutes` INTEGER NOT NULL,
+                        `is_manual_override` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `is_demo_data` INTEGER NOT NULL,
+                        `created_at` INTEGER NOT NULL,
+                        `updated_at` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                sqLiteDatabase.execSQL("CREATE INDEX IF NOT EXISTS `index_attendance_records_jalali_year_jalali_month` ON `attendance_records` (`jalali_year`, `jalali_month`)")
+                sqLiteDatabase.execSQL("CREATE INDEX IF NOT EXISTS `index_attendance_records_jalali_date_key` ON `attendance_records` (`jalali_date_key`)")
+                sqLiteDatabase.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_holidays` (
+                        `date_key` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        PRIMARY KEY(`date_key`)
+                    )
+                    """.trimIndent()
+                )
+                sqLiteDatabase.execSQL(
+                    """
+                    INSERT INTO `attendance_records` (
+                        jalali_year, jalali_month, jalali_day, jalali_date_key, record_type,
+                        arrival_minutes, departure_minutes, break_minutes, is_overnight,
+                        leave_minutes, net_minutes, overtime_minutes, shortage_minutes,
+                        is_manual_override, notes, is_demo_data, created_at, updated_at
+                    ) VALUES (1405, 9, 10, '1405-09-10', 'WORK', 480, 990, 30, 0, 0, 480, 0, 0, 0, 'رکورد قدیمی', 0, 1000, 1000)
+                    """.trimIndent()
+                )
+            }
 
-                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-                })
-                .build(),
-        )
-        helper.writableDatabase.close()
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        v1Helper.writableDatabase.close()
+        v1Helper.close()
 
-        val migratedDb = Room.databaseBuilder(app(), KarbanDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(KarbanDatabase.MIGRATION_1_2, KarbanDatabase.MIGRATION_2_3)
+        val migratedDb = Room.databaseBuilder(context, KarbanDatabase::class.java, dbFile.name)
+            .addMigrations(KarbanDatabase.MIGRATION_1_2)
+            .allowMainThreadQueries()
             .build()
 
-        val preservedRecords = migratedDb.attendanceDao().observeAll().first()
-        assertEquals(1, preservedRecords.size)
-        assertEquals("legacy", preservedRecords.first().notes)
-
-        val entity = com.example.data.local.MonthlyPayrollEntity(
-            employeeId = "default",
-            jalaliYear = 1404,
-            jalaliMonth = 5,
-            currencyLabel = "تومان",
-            linkedSalarySnapshotId = null,
-            grossEarnings = 20_000_000L,
-            totalDeductions = 1_400_000L,
-            netPay = 18_600_000L,
-            insurableBase = 20_000_000L,
-            isManuallyConfirmed = true,
-            payloadJson = "{}",
-            calculatedAtMillis = 1000L,
-            updatedAtMillis = 1000L,
-        )
-        migratedDb.monthlyPayrollDao().insertStrict(entity)
-        val duplicateConflictInsert = runCatching {
-            migratedDb.monthlyPayrollDao().insertStrict(entity.copy(netPay = 19_000_000L))
-        }
-        assertTrue(duplicateConflictInsert.isFailure)
-        migratedDb.monthlyPayrollDao().upsert(entity.copy(id = 1L, netPay = 19_000_000L))
-        val allPayrolls = migratedDb.monthlyPayrollDao().observeAll().first()
-        assertEquals(1, allPayrolls.size)
-        assertEquals(19_000_000L, allPayrolls.first().netPay)
+        val records = migratedDb.attendanceDao().getAllRecordsSnapshot()
+        assertEquals(1, records.size)
+        assertEquals("رکورد قدیمی", records.first().notes)
 
         migratedDb.close()
         dbFile.delete()
     }
 
     @Test
-    fun historicalPayrollIsolationVariableMemoryBackupRestoreAndPdfExportWorkTogether(): Unit = runBlocking {
+    fun `settings repository persists theme, audio, reminders, and prayer settings`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = SettingsRepository(context)
+        repo.updateSettings {
+            it.copy(
+                dailyRequiredMinutes = 450,
+                themeMode = ThemeMode.DARK,
+                hasSeenIntro = true,
+                audio = it.audio.copy(ambientEnabled = true, ambientVolume = 0.5f),
+                reminders = it.reminders.copy(masterEnabled = true, arrivalEnabled = true, arrivalMinutes = 495),
+                prayer = it.prayer.copy(adhanMasterEnabled = true, cityId = "tehran", cityName = "تهران")
+            )
+        }
+        val snapshot = repo.getSnapshot()
+        assertEquals(450, snapshot.dailyRequiredMinutes)
+        assertEquals(ThemeMode.DARK, snapshot.themeMode)
+        assertTrue(snapshot.hasSeenIntro)
+        assertTrue(snapshot.audio.ambientEnabled)
+        assertTrue(snapshot.reminders.masterEnabled)
+        assertEquals(495, snapshot.reminders.arrivalMinutes)
+        assertEquals("tehran", snapshot.prayer.cityId)
+    }
+
+    @Test
+    fun `notification channels and alarm scheduler run safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        NotificationHelper.ensureChannels(context)
+        val settings = WorkSettings()
+        AlarmScheduler.syncAttendanceReminders(
+            context,
+            settings.reminders.copy(masterEnabled = true, arrivalEnabled = true)
+        )
+        AlarmScheduler.syncPrayerAlarms(
+            context,
+            settings.prayer.copy(adhanMasterEnabled = true)
+        )
+    }
+
+    @Test
+    fun `json backup round trip works on Android runtime`() {
+        val records = listOf(
+            AttendanceRecord(
+                id = 10,
+                date = JalaliDate(1405, 9, 16),
+                recordType = RecordType.WORK,
+                arrivalMinutes = 480,
+                departureMinutes = 1020,
+                breakMinutes = 30,
+                netMinutes = 510,
+                overtimeMinutes = 30,
+                notes = "گزارش تست"
+            )
+        )
+        val holidays = listOf(CustomHoliday("1405-09-20", "تعطیل آزمایشی"))
+        val settings = WorkSettings(dailyRequiredMinutes = 450, dateFormat = JalaliDateFormat.NUMERIC_SLASH)
+
+        val json = BackupAndExportManager.exportToJson(records, holidays, settings)
+        val parsed = BackupAndExportManager.parseFromJson(json).getOrThrow()
+
+        assertEquals(1, parsed.records.size)
+        assertEquals("گزارش تست", parsed.records.first().notes)
+        assertEquals(1, parsed.holidays.size)
+        assertEquals(450, parsed.settings?.dailyRequiredMinutes)
+    }
+}
+ocking {
         val repo = AttendanceRepository(app())
         val vm = KarbanViewModel(app())
         awaitViewModelInit(vm)
