@@ -1398,7 +1398,6 @@ class KarbanViewModel(application: Application) : AndroidViewModel(application) 
                             showSnackbar("شما از آخرین نسخه کاربان استفاده می‌کنید.")
                         is UpdateCheckResult.Failed ->
                             showSnackbar(res.messageFa)
-                        else -> Unit
                     }
                 }
             }

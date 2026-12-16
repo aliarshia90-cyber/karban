@@ -140,10 +140,50 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      # ساخت نسخه شخصی امضاشده با دسترسی دائمی Pro
+      - name: Build signed Personal Pro Release APK
+        env:
+          KARBAN_PERSONAL_PRO: 'true'
+          KARBAN_BILLING_STORE: bazaar
+          KARBAN_BAZAAR_PRO_PRODUCT_ID: karban_pro_lifetime
+          KARBAN_BAZAAR_RSA_PUBLIC_KEY: ${{ secrets.KARBAN_BAZAAR_RSA_PUBLIC_KEY }}
+          KARBAN_KEYSTORE_FILE: ${{ runner.temp }}/karban-release.jks
+          KARBAN_KEYSTORE_PASSWORD: ${{ secrets.KARBAN_KEYSTORE_PASSWORD }}
+          KARBAN_KEY_ALIAS: ${{ secrets.KARBAN_KEY_ALIAS }}
+          KARBAN_KEY_PASSWORD: ${{ secrets.KARBAN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace --console=plain clean assembleRelease
+
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" \
+            -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK"
+
+          BAZAAR_CERT=$("$APKSIGNER" verify --print-certs "$RUNNER_TEMP/karban-bazaar-release.apk" | grep "SHA-256 digest" | sort)
+          PERSONAL_CERT=$("$APKSIGNER" verify --print-certs "$APK" | grep "SHA-256 digest" | sort)
+          test -n "$BAZAAR_CERT"
+          test "$BAZAAR_CERT" = "$PERSONAL_CERT"
+
+          cp "$APK" "$RUNNER_TEMP/karban-personal-pro-release.apk"
+          ls -lh "$RUNNER_TEMP/karban-personal-pro-release.apk"
+
+      - name: Upload signed Personal Pro Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karban-Personal-Pro-Release-APK
+          path: ${{ runner.temp }}/karban-personal-pro-release.apk
+          retention-days: 30
+          if-no-files-found: error
+
       # ساخت نسخه نهایی Google Play (اختیاری و غیرضروری در مرحله کافه‌بازار)
       - name: Build signed Google Play Release APK
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_play_release == true }}
         env:
+          KARBAN_PERSONAL_PRO: 'false'
           KARBAN_BILLING_STORE: play
           KARBAN_KEYSTORE_FILE: ${{ runner.temp }}/karban-release.jks
           KARBAN_KEYSTORE_PASSWORD: ${{ secrets.KARBAN_KEYSTORE_PASSWORD }}
@@ -151,7 +191,7 @@ jobs:
           KARBAN_KEY_PASSWORD: ${{ secrets.KARBAN_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon --stacktrace --console=plain assembleRelease
+          ./gradlew --no-daemon --stacktrace --console=plain clean assembleRelease
 
           APK="app/build/outputs/apk/release/app-release.apk"
           test -f "$APK"
